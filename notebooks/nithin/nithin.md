@@ -46,15 +46,18 @@
 
 
 **CUBEMX PINOUT**
+
 ![CubeMX Pinout](./prelim_stm32_pinout.png)
 
 **Magnetic Encoder Non-Linear Offset Prelimnary Idea**
+
 Output encoder readings to a terminal while rotating each joint and utilize dowel pins at known ground truth positions and read encoder input. 
 Take average value and store it into a Look up Table. Make the lookup table sparse since we want quick lookups without eating up too much memory. 
 Use Linear interpolation on joint angles to reason about error. 
 For example, if a 10 degree encoder reading is 0.3 offset and a 20 degree encoder reading is 0.1 offset and we want to know the angle at a 14 degree encoder reading give the offset 6 wait at 0.3 degrees and 4 wait at 0.1 degree offset.
 
 **Full Arm Error Reasoning**
+
 Assuming that we can get the LUT to be accurate within 0.05 degrees offset as promised in the AS5048A data sheet we can get within 0.08 degrees of accuracy. 
 With the motors being +/- 0.25 degrees backlash but with a simple belt reduction it can be reduced to +/- 0.05 degrees (5:1 reduction). 
 Mechanically we can be off by ~0.6 mm and electrically ~0.8mm giving the software/vision in particular ~1.5mm of play which would be massive.
