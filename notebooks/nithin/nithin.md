@@ -5,12 +5,17 @@
 
 
 
-## Date: 9/17
+#Date: 9/17
 
-Objectives:
+###Objectives
 
 - Build Out High Level Flowchart of Chess Project
 - Research Open Source Chess Engines
 
+##Results
 
+- Decided to use stockfish and send commands with the UCI interface
+- Built out High Level Software Flowchart & Primitive FSM
 
+![Game Logic](./ece445_software_first_flowchart.png)
+![Startup Logic](./ece445_software_first_flowchart.png)
