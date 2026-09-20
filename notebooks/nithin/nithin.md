@@ -9,8 +9,8 @@
 
 Objectives:
 
--Build Out High Level Flowchart of Chess Project
--Research Open Source Chess Engines
+- Build Out High Level Flowchart of Chess Project
+- Research Open Source Chess Engines
 
 
 
