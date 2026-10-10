@@ -1,0 +1,17 @@
+# Build artifacts
+build/
+*.o
+*.a
+*.so
+
+# Generated docs
+docs/html/
+docs/latex/
+
+# Test binaries
+tests/test_protocol
+
+# Editor/IDE
+.vscode/
+*.swp
+*~

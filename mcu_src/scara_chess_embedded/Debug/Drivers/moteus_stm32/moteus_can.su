@@ -1,0 +1,6 @@
+../Drivers/moteus_stm32/moteus_can.c:27:19:moteus_can_init	56	static
+../Drivers/moteus_stm32/moteus_can.c:85:17:get_fdcan_dlc	16	static
+../Drivers/moteus_stm32/moteus_can.c:100:16:get_data_length	16	static
+../Drivers/moteus_stm32/moteus_can.c:116:19:moteus_can_transmit	120	static
+../Drivers/moteus_stm32/moteus_can.c:146:19:moteus_can_receive	144	static
+../Drivers/moteus_stm32/moteus_can.c:193:6:moteus_fdcan_rx_callback	128	static
