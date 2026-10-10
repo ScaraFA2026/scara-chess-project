@@ -15,6 +15,7 @@ QDDJoint_t* joint_init(FDCAN_HandleTypeDef *hfdcan, uint32_t motor_id,
 	if(!joint->motor){
 		printf("Motor INIT Error");
 		//TODO call error handler
+		free(joint);
 		return NULL;
 	}
 
@@ -32,6 +33,42 @@ QDDJoint_t* joint_init(FDCAN_HandleTypeDef *hfdcan, uint32_t motor_id,
 
 	return joint;
 }
+
+modeSwitchRes_t switch_as5048a_spi_mode(SPI_HandleTypeDef* spi_bus){
+	if (HAL_SPI_GetState(spi_bus) != HAL_SPI_STATE_READY)
+	{
+		printf("SPI is busy!\n");
+		return BUSY;
+	}
+
+	HAL_GPIO_WritePin(CS_J0_ENCODER_GPIO_Port,CS_J0_ENCODER_Pin,GPIO_PIN_SET);
+	HAL_GPIO_WritePin(CS_J1_ENCODER_GPIO_Port,CS_J1_ENCODER_Pin,GPIO_PIN_SET);
+	HAL_GPIO_WritePin(TMC_CS_GPIO_Port,TMC_CS_Pin,GPIO_PIN_SET);
+
+	spi_bus->Init.Mode = SPI_MODE_MASTER;
+	spi_bus->Init.Direction = SPI_DIRECTION_2LINES;
+	spi_bus->Init.DataSize = SPI_DATASIZE_16BIT;
+
+	spi_bus->Init.CLKPolarity = SPI_POLARITY_LOW;
+	spi_bus->Init.CLKPhase = SPI_PHASE_2EDGE;
+
+	spi_bus->Init.NSS = SPI_NSS_SOFT;
+	spi_bus->Init.BaudRatePrescaler = SPI_BAUDRATEPRESCALER_64;
+	spi_bus->Init.FirstBit = SPI_FIRSTBIT_MSB;
+	spi_bus->Init.TIMode = SPI_TIMODE_DISABLE;
+	spi_bus->Init.CRCCalculation = SPI_CRCCALCULATION_DISABLE;
+
+	spi_bus->Init.CRCPolynomial = 7;
+	spi_bus->Init.CRCLength = SPI_CRC_LENGTH_DATASIZE;
+	spi_bus->Init.NSSPMode = SPI_NSS_PULSE_DISABLE;
+
+	if (HAL_SPI_Init(&spi_bus) != HAL_OK)
+	{
+	  printf("Failed to Switch to AS5048a SPI Config \n");
+	  Error_Handler();
+	}
+}
+
 
 void HAL_FDCAN_RxFifo0Callback(FDCAN_HandleTypeDef *hfdcan, uint32_t RxFifo0ITs)
 {

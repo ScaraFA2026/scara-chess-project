@@ -16,6 +16,13 @@
 #define REVOLUTIONS_S 	1.0f
 #define MAX_TORQUE		2.0f
 
+enum modeSwitchRes_t{
+	BUSY,
+	SUCCESS,
+	ERROR,
+};
+
+
 typedef struct __QDDJoint{
 
 	moteus_motor_t * motor;
