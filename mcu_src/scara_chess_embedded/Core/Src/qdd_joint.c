@@ -89,10 +89,10 @@ void qdd_calibrate(QDDJoint_t* joint){
 
 	//For Now to Mock a Calibration make the motor rotate once slowly
 	float target_rev = (float)joint->gear_ratio;
-	send_pos_block(joint,target_rev);
+	qdd_send_pos_block(joint,target_rev);
 
 	target_rev = 0.0f;
-	send_pos_block(joint,target_rev);
+	qdd_send_pos_block(joint,target_rev);
 
 	joint->calibrated = 1;
 }

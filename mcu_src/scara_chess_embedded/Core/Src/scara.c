@@ -6,9 +6,9 @@
  */
 #include "scara.h"
 
-extern hfdcan1;
-extern hspi3;
-extern htim1;
+extern FDCAN_HandleTypeDef hfdcan1;
+extern SPI_HandleTypeDef hspi3;
+extern TIM_HandleTypeDef htim1;
 
 Scara_t* scara_init(){
 	Scara_t* scara = malloc(sizeof(Scara_t));
@@ -61,13 +61,13 @@ bool scara_check_busy(Scara_t* scara){
 	bool j1_busy = qdd_check_joint_busy(scara->j1);
 	bool ef_busy = end_effector_check_busy(scara->ef);
 
-	return j0_busy || j1_busy || j2_busy;
+	return j0_busy || j1_busy || ef_busy;
 }
 
-bool move_to_pos_block(Scara_t* scara, float j0_angle,float j1_angle, float ef_pos){
+bool move_to_pos_block(Scara_t* scara, float j0_angle,float j1_angle, float ef_dist_mm){
 	bool res_j0 = qdd_send_pos_block(scara->j0, j0_angle);
 	bool res_j1 = qdd_send_pos_block(scara->j1,j1_angle);
-	bool res_ef = end_effector_move_z(scara->ef,dist_mm);
+	bool res_ef = end_effector_move_z(scara->ef,ef_dist_mm);
 
 	if(!res_j0){
 		printf("Failed to Move J0 \r\n");
@@ -89,10 +89,10 @@ bool move_to_pos_block(Scara_t* scara, float j0_angle,float j1_angle, float ef_p
 	return true;
 }
 
-bool move_to_pos_non_block(Scara_t* scara, float j0_angle,float j1_angle, float ef_pos){
-	HALStatusTypeDef res_j0 = qdd_send_pos_non_block(scara->j0, j0_angle);
-	HALStatusTypeDef res_j1 = qdd_send_pos_non_block(scara->j1,j1_angle);
-	bool res_ef 			= end_effector_move_z(scara->ef,dist_mm);
+bool move_to_pos_non_block(Scara_t* scara, float j0_angle,float j1_angle, float ef_dist_mm){
+	HAL_StatusTypeDef res_j0 = qdd_send_pos_non_block(scara->j0, j0_angle);
+	HAL_StatusTypeDef res_j1 = qdd_send_pos_non_block(scara->j1,j1_angle);
+	bool res_ef 			= end_effector_move_z(scara->ef,ef_dist_mm);
 
 	if(res_j0 != HAL_OK){
 		printf("Failed to Move J0 \r\n");

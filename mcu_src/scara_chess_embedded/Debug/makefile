@@ -10,6 +10,8 @@ RM := rm -rf
 # All of the sources participating in the build are defined here
 -include sources.mk
 -include Drivers/tmc2240_stm32/Src/subdir.mk
+-include Drivers/oled/u8g2/subdir.mk
+-include Drivers/oled/src/subdir.mk
 -include Drivers/moteus_stm32/subdir.mk
 -include Drivers/STM32G4xx_HAL_Driver/Src/subdir.mk
 -include Drivers/BSP/STM32G4xx_Nucleo/subdir.mk

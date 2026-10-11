@@ -7,7 +7,8 @@
 ../Core/Src/end_effector.c:173:6:end_effector_magnetize	16	static
 ../Core/Src/end_effector.c:178:6:end_effector_demagnetize	16	static
 ../Core/Src/end_effector.c:183:16:end_effector_init	128	static
-../Core/Src/end_effector.c:230:6:end_effector_configure_tmc_regs	48	static
-../Core/Src/end_effector.c:252:6:end_effector_destroy	24	static
-../Core/Src/end_effector.c:271:6:ef_pwm_waveform_test	16	static
-../Core/Src/end_effector.c:277:6:end_ef_pwm_waveform_test	16	static
+../Core/Src/end_effector.c:229:6:end_effector_check_busy	24	static
+../Core/Src/end_effector.c:239:6:end_effector_configure_tmc_regs	48	static
+../Core/Src/end_effector.c:261:6:end_effector_destroy	24	static
+../Core/Src/end_effector.c:280:6:ef_pwm_waveform_test	16	static
+../Core/Src/end_effector.c:286:6:end_ef_pwm_waveform_test	16	static

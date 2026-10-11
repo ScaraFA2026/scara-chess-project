@@ -7,7 +7,8 @@
 ../Core/Src/end_effector.c:173:6:end_effector_magnetize	1
 ../Core/Src/end_effector.c:178:6:end_effector_demagnetize	1
 ../Core/Src/end_effector.c:183:16:end_effector_init	2
-../Core/Src/end_effector.c:230:6:end_effector_configure_tmc_regs	1
-../Core/Src/end_effector.c:252:6:end_effector_destroy	4
-../Core/Src/end_effector.c:271:6:ef_pwm_waveform_test	2
-../Core/Src/end_effector.c:277:6:end_ef_pwm_waveform_test	2
+../Core/Src/end_effector.c:229:6:end_effector_check_busy	2
+../Core/Src/end_effector.c:239:6:end_effector_configure_tmc_regs	1
+../Core/Src/end_effector.c:261:6:end_effector_destroy	4
+../Core/Src/end_effector.c:280:6:ef_pwm_waveform_test	2
+../Core/Src/end_effector.c:286:6:end_ef_pwm_waveform_test	2

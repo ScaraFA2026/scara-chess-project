@@ -27,5 +27,7 @@ Core/Startup \
 Drivers/BSP/STM32G4xx_Nucleo \
 Drivers/STM32G4xx_HAL_Driver/Src \
 Drivers/moteus_stm32 \
+Drivers/oled/src \
+Drivers/oled/u8g2 \
 Drivers/tmc2240_stm32/Src \
 

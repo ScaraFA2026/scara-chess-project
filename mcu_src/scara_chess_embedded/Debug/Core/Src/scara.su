@@ -1,0 +1,8 @@
+../Core/Src/scara.c:13:10:scara_init	32	static
+../Core/Src/scara.c:54:6:scara_calibrate	16	static
+../Core/Src/scara.c:59:6:scara_check_busy	24	static
+../Core/Src/scara.c:67:6:move_to_pos_block	32	static
+../Core/Src/scara.c:92:6:move_to_pos_non_block	32	static
+../Core/Src/scara.c:113:6:pick_peice	16	static
+../Core/Src/scara.c:117:6:place_peice	16	static
+../Core/Src/scara.c:121:6:scara_destroy	16	static
