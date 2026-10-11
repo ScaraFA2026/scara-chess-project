@@ -108,6 +108,8 @@ bool end_effector_move_z(EndEffector_t* ef,float dist_mm);
 
 bool distance_to_steps(float distance_mm,uint32_t *steps);
 
+bool end_effector_check_busy(EndEffector_t* ef);
+
 bool end_effector_magnetize(EndEffector_t* ef);
 
 bool end_effector_demagnetize(EndEffector_t* ef);

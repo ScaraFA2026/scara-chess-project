@@ -37,30 +37,30 @@ typedef struct __QDDJoint{
 }QDDJoint_t;
 
 
-QDDJoint_t* joint_init(FDCAN_HandleTypeDef *hfdcan, uint32_t motor_id,
+QDDJoint_t* qdd_joint_init(FDCAN_HandleTypeDef *hfdcan, uint32_t motor_id,
 					GPIO_TypeDef* encoder_gpio_type, uint16_t encoder_pin,
 					GPIO_TypeDef* hall_gpio_type, uint16_t hall_pin,
 					uint8_t gear_ratio);
 
 
-void calibrate(QDDJoint_t* joint);
+void qdd_calibrate(QDDJoint_t* joint);
 
-bool read_pos(QDDJoint_t* joint, float* res);
+bool qdd_read_pos(QDDJoint_t* joint, float* res);
 
-bool send_pos_block(QDDJoint_t* joint,float target_rev);
+bool qdd_send_pos_block(QDDJoint_t* joint,float target_rev);
 
-HAL_StatusTypeDef send_pos_non_block(QDDJoint_t* joint,float target_rev);
+HAL_StatusTypeDef qdd_send_pos_non_block(QDDJoint_t* joint,float target_rev);
 
-bool check_joint_busy(QDDJoint_t* joint);
+bool qdd_check_joint_busy(QDDJoint_t* joint);
 
-bool joint_apply_torque(QDDJoint_t* joint, float torque_nm);
+bool qdd_joint_apply_torque(QDDJoint_t* joint, float torque_nm);
 
-bool check_calibrated(QDDJoint_t* joint);
+bool qdd_check_calibrated(QDDJoint_t* joint);
 
-bool joint_stop(QDDJoint_t* joint);
+bool qdd_joint_stop(QDDJoint_t* joint);
 
-void print_joint_state(QDDJoint_t* joint);
+void qdd_print_joint_state(QDDJoint_t* joint);
 
-void joint_destroy(QDDJoint_t* joint);
+void qdd_joint_destroy(QDDJoint_t* joint);
 
 #endif /* INC_QDD_JOINT_H_ */

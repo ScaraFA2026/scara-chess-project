@@ -3,7 +3,7 @@
 //TODO Call moteus_can_init(hfdcan) somewhere maybe in a joints init function...
 //Idea is to create a stm state classifier and in calibrate state we initialize
 
-QDDJoint_t* joint_init(FDCAN_HandleTypeDef *hfdcan, uint32_t motor_id,
+QDDJoint_t* qdd_joint_init(FDCAN_HandleTypeDef *hfdcan, uint32_t motor_id,
 					GPIO_TypeDef* encoder_gpio_type, uint16_t encoder_pin,
 					GPIO_TypeDef* hall_gpio_type, uint16_t hall_pin,
 					uint8_t gear_ratio){
@@ -78,7 +78,7 @@ void HAL_FDCAN_RxFifo0Callback(FDCAN_HandleTypeDef *hfdcan, uint32_t RxFifo0ITs)
 }
 
 
-void calibrate(QDDJoint_t* joint){
+void qdd_calibrate(QDDJoint_t* joint){
 	//TODO find joint offset
 
 	//TODO utilize moteus_set_rezero to rezero motor to joint offset
@@ -97,7 +97,7 @@ void calibrate(QDDJoint_t* joint){
 	joint->calibrated = 1;
 }
 
-bool read_pos(QDDJoint_t* joint, float* pos){
+bool qdd_read_pos(QDDJoint_t* joint, float* pos){
 	//TODO read from the actual Encoder as well
 	//TODO Handle if the position divided by the gear ratio is completely off from the encoder
 
@@ -113,7 +113,7 @@ bool read_pos(QDDJoint_t* joint, float* pos){
 
 }
 
-bool send_pos_block(QDDJoint_t* joint, float target_rev){
+bool qdd_send_pos_block(QDDJoint_t* joint, float target_rev){
 	moteus_position_cmd_t cmd = MOTEUS_POSITION_CMD_DEFAULT;
 	cmd.position = target_rev;
 	cmd.velocity = REVOLUTIONS_S;
@@ -129,7 +129,7 @@ bool send_pos_block(QDDJoint_t* joint, float target_rev){
 	}
 }
 
-HAL_StatusTypeDef send_pos_non_block(QDDJoint_t* joint, float target_rev){
+HAL_StatusTypeDef qdd_send_pos_non_block(QDDJoint_t* joint, float target_rev){
 	moteus_position_cmd_t cmd = MOTEUS_POSITION_CMD_DEFAULT;
 	cmd.position = target_rev;
 	cmd.velocity = REVOLUTIONS_S;
@@ -139,7 +139,7 @@ HAL_StatusTypeDef send_pos_non_block(QDDJoint_t* joint, float target_rev){
 	return res;
 }
 
-bool check_joint_busy(QDDJoint_t* joint){
+bool qdd_check_joint_busy(QDDJoint_t* joint){
 	if (moteus_poll(joint->motor) && joint->is_busy) {
 	    printf("Position: %.3f\n", joint->motor->result.position);
 	    joint->is_busy = 0;
@@ -148,7 +148,7 @@ bool check_joint_busy(QDDJoint_t* joint){
 	return joint->is_busy;
 }
 
-bool joint_apply_torque(QDDJoint_t* joint, float torque_nm){
+bool qdd_joint_apply_torque(QDDJoint_t* joint, float torque_nm){
     const moteus_result_t* r = moteus_set_torque(joint->motor, torque_nm);
     if (r) {
         printf("Torque applied. Measured: %.3f Nm\n", r->torque);
@@ -159,11 +159,11 @@ bool joint_apply_torque(QDDJoint_t* joint, float torque_nm){
     }
 }
 
-bool check_calibrated(QDDJoint_t* joint){
+bool qdd_check_calibrated(QDDJoint_t* joint){
 	return joint->calibrated;
 }
 
-bool joint_stop(QDDJoint_t* joint){
+bool qdd_joint_stop(QDDJoint_t* joint){
     const moteus_result_t* r = moteus_set_stop(joint->motor);
     if (r) {
         printf("Motor stopped.\n");
@@ -173,7 +173,7 @@ bool joint_stop(QDDJoint_t* joint){
     return false;
 }
 
-void print_joint_state(QDDJoint_t* joint)
+void qdd_print_joint_state(QDDJoint_t* joint)
 {
     const moteus_result_t* r = moteus_set_query(joint->motor);
     if (r) {
@@ -192,7 +192,7 @@ void print_joint_state(QDDJoint_t* joint)
     }
 }
 
-void joint_destroy(QDDJoint_t* joint){
+void qdd_joint_destroy(QDDJoint_t* joint){
 	moteus_deinit(joint->motor);
 	free(joint);
 }

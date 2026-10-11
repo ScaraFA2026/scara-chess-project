@@ -226,7 +226,16 @@ EndEffector_t* end_effector_init(SPI_HandleTypeDef* spi_bus,TIM_HandleTypeDef* t
 
 	return ef;
 }
+bool bool end_effector_check_busy(EndEffector_t* ef){
+    TIM_HandleTypeDef *htim = ef->htim;
+    TIM_TypeDef *tim = htim->Instance;
 
+	if(!block && (tim->CR1 & TIM_CR1_CEN) != 0U){
+		return true;
+	}
+
+	return false;
+}
 void end_effector_configure_tmc_regs(EndEffector_t* ef){
 
 	//Turn Off Driver (Note Driver needs to be turned on explicitly after this function call)s
