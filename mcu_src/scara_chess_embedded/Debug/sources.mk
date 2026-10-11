@@ -27,4 +27,5 @@ Core/Startup \
 Drivers/BSP/STM32G4xx_Nucleo \
 Drivers/STM32G4xx_HAL_Driver/Src \
 Drivers/moteus_stm32 \
+Drivers/tmc2240_stm32/Src \
 

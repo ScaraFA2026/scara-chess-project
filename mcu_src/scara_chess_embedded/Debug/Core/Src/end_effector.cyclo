@@ -1,0 +1,13 @@
+../Drivers/tmc2240_stm32/Inc/TMC2240.h:89:24:tmc2240_fieldUpdate	1
+../Drivers/tmc2240_stm32/Inc/TMC2240.h:94:20:tmc2240_fieldWrite	1
+../Core/Src/end_effector.c:10:6:tmc2240_test_spi	3
+../Core/Src/end_effector.c:72:12:spin_motor	9
+../Core/Src/end_effector.c:128:6:distance_to_steps	4
+../Core/Src/end_effector.c:151:6:end_effector_move_z	4
+../Core/Src/end_effector.c:173:6:end_effector_magnetize	1
+../Core/Src/end_effector.c:178:6:end_effector_demagnetize	1
+../Core/Src/end_effector.c:183:16:end_effector_init	2
+../Core/Src/end_effector.c:230:6:end_effector_configure_tmc_regs	1
+../Core/Src/end_effector.c:252:6:end_effector_destroy	4
+../Core/Src/end_effector.c:271:6:ef_pwm_waveform_test	2
+../Core/Src/end_effector.c:277:6:end_ef_pwm_waveform_test	2

@@ -1,0 +1,11 @@
+../Drivers/tmc2240_stm32/Src/TMC2240.c:48:6:tmc2240_setDirtyBit	2
+../Drivers/tmc2240_stm32/Src/TMC2240.c:59:6:tmc2240_getDirtyBit	2
+../Drivers/tmc2240_stm32/Src/TMC2240.c:73:6:tmc2240_cache	8
+../Drivers/tmc2240_stm32/Src/TMC2240.c:113:6:tmc2240_initCache	8
+../Drivers/tmc2240_stm32/Src/TMC2240.c:166:9:tmc2240_readRegister	4
+../Drivers/tmc2240_stm32/Src/TMC2240.c:188:6:tmc2240_writeRegister	3
+../Drivers/tmc2240_stm32/Src/TMC2240.c:204:9:readRegisterSPI	1
+../Drivers/tmc2240_stm32/Src/TMC2240.c:226:6:writeRegisterSPI	1
+../Drivers/tmc2240_stm32/Src/TMC2240.c:240:9:readRegisterUART	6
+../Drivers/tmc2240_stm32/Src/TMC2240.c:276:6:writeRegisterUART	1
+../Drivers/tmc2240_stm32/Src/TMC2240.c:292:16:CRC8	2

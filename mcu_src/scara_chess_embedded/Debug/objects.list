@@ -1,3 +1,4 @@
+"./Core/Src/end_effector.o"
 "./Core/Src/main.o"
 "./Core/Src/qdd_joint.o"
 "./Core/Src/stm32g4xx_hal_msp.o"
@@ -5,6 +6,7 @@
 "./Core/Src/syscalls.o"
 "./Core/Src/sysmem.o"
 "./Core/Src/system_stm32g4xx.o"
+"./Core/Src/tmc2240_port.o"
 "./Core/Startup/startup_stm32g474retx.o"
 "./Drivers/BSP/STM32G4xx_Nucleo/stm32g4xx_nucleo.o"
 "./Drivers/STM32G4xx_HAL_Driver/Src/stm32g4xx_hal.o"
@@ -32,3 +34,4 @@
 "./Drivers/moteus_stm32/moteus.o"
 "./Drivers/moteus_stm32/moteus_can.o"
 "./Drivers/moteus_stm32/moteus_protocol.o"
+"./Drivers/tmc2240_stm32/Src/TMC2240.o"

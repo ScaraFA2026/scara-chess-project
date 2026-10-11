@@ -1,0 +1,3 @@
+../Core/Src/tmc2240_port.c:16:16:tmc2240_getBusType	16	static
+../Core/Src/tmc2240_port.c:30:6:tmc2240_readWriteUART	24	static
+../Core/Src/tmc2240_port.c:42:9:tmc2240_getNodeAddress	16	static
