@@ -29,21 +29,36 @@ static uint32_t pending_notification_id = 0;
 
 bool FDCAN_PollRx()
 {
+	//TODO check fifo level before pulling from rx queue
 	FDCAN_RxHeaderTypeDef rxHeader;
 
+	HAL_StatusTypeDef res = HAL_FDCAN_GetRxMessage(&hfdcan1,FDCAN_RX_FIFO0,&rxHeader,rxData);
 
-	if (HAL_FDCAN_GetRxMessage(&hfdcan1,FDCAN_RX_FIFO0,&rxHeader,rxData) == HAL_OK)
+
+	if (res == HAL_OK)
 	{
-		if(rxHeader.Identifier == START_CALIB_ID && (state ==  WAIT || state == BAD_STATE)){
-			state = CALIBRATION;
-		}
-		else if(rxHeader.Identifier == JOINT_POS_CMD && state == READY){
-			state = PICK;
-		}
+//		if(rxHeader.Identifier == START_CALIB_ID && (state ==  WAIT || state == BAD_STATE)){
+//			state = CALIBRATION;
+//		}
+//		else if(rxHeader.Identifier == JOINT_POS_CMD && state == READY){
+//			state = PICK;
+//		}
+		printf("MSG RECEIVED! ID: %lu\n",rxHeader.Identifier);
 	}
-	else
+	else if(res == HAL_ERROR)
 	{
-	   return false;
+		FDCAN_ProtocolStatusTypeDef ps;
+		FDCAN_ErrorCountersTypeDef ec;
+		HAL_FDCAN_GetProtocolStatus(&hfdcan1, &ps);
+		HAL_FDCAN_GetErrorCounters(&hfdcan1, &ec);
+		printf("LEC=%lu DLEC=%lu BusOff=%lu RxErr=%lu TxErr=%lu\r\n",
+			   ps.LastErrorCode, ps.DataLastErrorCode, ps.BusOff,
+			   ec.RxErrorCnt, ec.TxErrorCnt);
+		printf("No MSG Received b/c error\n");
+		return false;
+	}
+	else{
+		printf("No MSG Received \n");
 	}
 
     return true;
@@ -117,7 +132,7 @@ void OLED_Init(void)
 /* Only redraw when the status changes.
  * This avoids refreshing continuously while polling in WAIT or READY.
  */
-static void OLED_ShowStatus(const char* status)
+void OLED_ShowStatus(const char* status)
 {
     if (last_oled_status != NULL &&
         strcmp(last_oled_status, status) == 0) {
@@ -134,7 +149,7 @@ static void OLED_ShowStatus(const char* status)
     last_oled_status = status;
 }
 
-static void OLED_ShowPosition(
+void OLED_ShowPosition(
     const char* title,
     float j0_angle,
     float j1_angle,
@@ -208,7 +223,7 @@ void run_fsm(void)
             float j1_angle   = convert_to_float(rxData + 4);
             float ef_dist_mm = convert_to_float(rxData + 8);
 
-            OLED_ShowPosition("PICK POSITION",j0_angle,j1_angle,ef_dist_mm);
+            OLED_ShowPosition("PICK POSITION",j0_angle * 360,j1_angle * 360 ,ef_dist_mm * 360);
 
             move_to_pos_non_block(scara, j0_angle, j1_angle, ef_dist_mm);
 
@@ -230,7 +245,7 @@ void run_fsm(void)
             float j1_angle   = convert_to_float(rxData + 16);
             float ef_dist_mm = convert_to_float(rxData + 20);
 
-            OLED_ShowPosition("PLACE POSITION",j0_angle,j1_angle,ef_dist_mm);
+            OLED_ShowPosition("PLACE POSITION",j0_angle * 360,j1_angle * 360 ,ef_dist_mm * 360);
 
             move_to_pos_non_block(scara, j0_angle, j1_angle, ef_dist_mm);
 

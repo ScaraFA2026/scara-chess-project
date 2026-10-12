@@ -4,6 +4,7 @@
  *  Created on: Oct 9, 2026
  *      Author: nithin
  */
+//TODO Instead of Revolutions take joint angles for a function interface...
 
 #ifndef INC_QDD_JOINT_H_
 #define INC_QDD_JOINT_H_

@@ -21,7 +21,7 @@
 
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
-
+#include "scara_fsm.h"
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -73,6 +73,36 @@ static void MX_TIM2_Init(void);
 
 /* Private user code ---------------------------------------------------------*/
 /* USER CODE BEGIN 0 */
+bool FDCAN_TestTx(void)
+{
+    FDCAN_TxHeaderTypeDef txHeader = {0};
+    static uint8_t txData[8] = {0xDE, 0xAD, 0xBE, 0xEF, 0x01, 0x02, 0x03, 0x04};
+
+    txHeader.Identifier          = START_CALIB_ID;
+    txHeader.IdType              = FDCAN_STANDARD_ID;
+    txHeader.TxFrameType         = FDCAN_DATA_FRAME;
+    txHeader.DataLength          = FDCAN_DLC_BYTES_8;
+    txHeader.ErrorStateIndicator = FDCAN_ESI_ACTIVE;
+    txHeader.BitRateSwitch       = FDCAN_BRS_ON;
+    txHeader.FDFormat            = FDCAN_FD_CAN;
+    txHeader.TxEventFifoControl  = FDCAN_NO_TX_EVENTS;
+    txHeader.MessageMarker       = 0;
+
+    if (HAL_FDCAN_GetTxFifoFreeLevel(&hfdcan1) == 0)
+    {
+        printf("TX FIFO full\r\n");
+        return false;
+    }
+
+    if (HAL_FDCAN_AddMessageToTxFifoQ(&hfdcan1, &txHeader, txData) != HAL_OK)
+    {
+        printf("TX failed, err=0x%08lX\r\n", HAL_FDCAN_GetError(&hfdcan1));
+        return false;
+    }
+
+    printf("TX queued, ID: %lu\r\n", txHeader.Identifier);
+    return true;
+}
 
 /* USER CODE END 0 */
 
@@ -113,7 +143,36 @@ int main(void)
   MX_TIM4_Init();
   MX_TIM2_Init();
   /* USER CODE BEGIN 2 */
+  if (HAL_FDCAN_ConfigGlobalFilter(&hfdcan1,
+          FDCAN_ACCEPT_IN_RX_FIFO0,   // non-matching standard IDs
+          FDCAN_ACCEPT_IN_RX_FIFO0,   // non-matching extended IDs
+          FDCAN_REJECT_REMOTE,
+          FDCAN_REJECT_REMOTE) != HAL_OK)
+  {
+      Error_Handler();
+  }
 
+  // Needed for the STM32 to TRANSMIT reliably at 5 Mbit/s data phase
+  // (offset = DataPrescaler * DataTimeSeg1 = 1 * 22)
+  HAL_FDCAN_ConfigTxDelayCompensation(&hfdcan1, 22, 0);
+  HAL_FDCAN_EnableTxDelayCompensation(&hfdcan1);
+
+  if (HAL_FDCAN_Start(&hfdcan1) != HAL_OK)
+  {
+      Error_Handler();
+  }
+
+//  QDDJoint_t* j0 = NULL;
+//  j0 =  qdd_joint_init(&hfdcan1,QDD_J0_ID,
+//			CS_J0_ENCODER_GPIO_Port,CS_J0_ENCODER_Pin,
+//			J0_HALL_GPIO_Port,J0_HALL_Pin,
+//			J0_GEAR_RATIO);
+
+  QDDJoint_t* j1 = NULL;
+  j1 = 	qdd_joint_init(&hfdcan1,QDD_J1_ID,
+			CS_J1_ENCODER_GPIO_Port,CS_J1_ENCODER_Pin,
+			J1_HALL_GPIO_Port,J1_HALL_Pin,
+			J1_GEAR_RATIO);
   /* USER CODE END 2 */
 
   /* Initialize led */
@@ -133,12 +192,21 @@ int main(void)
     Error_Handler();
   }
 
+//  qdd_joint_stop(j0);
+//  qdd_joint_stop(j1);
+  printf("Starting\n");
   /* Infinite loop */
   /* USER CODE BEGIN WHILE */
   while (1)
   {
 
-    /* USER CODE END WHILE */
+
+//	  qdd_send_pos_block(j0,0.5);
+	  qdd_send_pos_block(j1,1.0);
+	  HAL_Delay(500);
+	  qdd_send_pos_block(j1,0.0);
+	  HAL_Delay(500);
+	  /* USER CODE END WHILE */
 
     /* USER CODE BEGIN 3 */
   }

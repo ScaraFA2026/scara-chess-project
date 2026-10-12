@@ -2,9 +2,9 @@
 ../Core/Src/stm32g4xx_hal_msp.c:92:6:HAL_FDCAN_MspInit	3
 ../Core/Src/stm32g4xx_hal_msp.c:140:6:HAL_FDCAN_MspDeInit	2
 ../Core/Src/stm32g4xx_hal_msp.c:169:6:HAL_SPI_MspInit	3
-../Core/Src/stm32g4xx_hal_msp.c:230:6:HAL_SPI_MspDeInit	3
-../Core/Src/stm32g4xx_hal_msp.c:278:6:HAL_TIM_PWM_MspInit	4
-../Core/Src/stm32g4xx_hal_msp.c:330:6:HAL_TIM_Encoder_MspInit	2
-../Core/Src/stm32g4xx_hal_msp.c:364:6:HAL_TIM_MspPostInit	3
-../Core/Src/stm32g4xx_hal_msp.c:416:6:HAL_TIM_PWM_MspDeInit	3
-../Core/Src/stm32g4xx_hal_msp.c:452:6:HAL_TIM_Encoder_MspDeInit	2
+../Core/Src/stm32g4xx_hal_msp.c:239:6:HAL_SPI_MspDeInit	3
+../Core/Src/stm32g4xx_hal_msp.c:290:6:HAL_TIM_PWM_MspInit	4
+../Core/Src/stm32g4xx_hal_msp.c:342:6:HAL_TIM_Encoder_MspInit	2
+../Core/Src/stm32g4xx_hal_msp.c:376:6:HAL_TIM_MspPostInit	3
+../Core/Src/stm32g4xx_hal_msp.c:428:6:HAL_TIM_PWM_MspDeInit	3
+../Core/Src/stm32g4xx_hal_msp.c:464:6:HAL_TIM_Encoder_MspDeInit	2

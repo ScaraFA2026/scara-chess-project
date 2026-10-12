@@ -41,8 +41,8 @@ HAL_StatusTypeDef CAN_SendRTR(uint32_t can_id);
 
 float convert_to_float(uint8_t* data);
 
-static void OLED_ShowPosition(const char* title,float j0_angle,float j1_angle,float ef_dist_mm);
-static void OLED_ShowStatus(const char* status);
+void OLED_ShowPosition(const char* title,float j0_angle,float j1_angle,float ef_dist_mm);
+void OLED_ShowStatus(const char* status);
 void OLED_Init(void);
 
 void run_fsm();

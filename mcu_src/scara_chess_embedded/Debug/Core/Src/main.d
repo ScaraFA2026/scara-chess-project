@@ -33,7 +33,17 @@ Core/Src/main.o: ../Core/Src/main.c ../Core/Inc/main.h \
  ../Drivers/STM32G4xx_HAL_Driver/Inc/stm32g4xx_hal_uart_ex.h \
  ../Drivers/BSP/STM32G4xx_Nucleo/stm32g4xx_nucleo.h \
  ../Drivers/BSP/STM32G4xx_Nucleo/stm32g4xx_nucleo_errno.h \
- ../Core/Inc/stm32g4xx_nucleo_conf.h
+ ../Core/Inc/stm32g4xx_nucleo_conf.h ../Core/Inc/scara_fsm.h \
+ ../Core/Inc/scara.h ../Core/Inc/qdd_joint.h \
+ ../Drivers/moteus_stm32/moteus.h ../Drivers/moteus_stm32/moteus_types.h \
+ ../Drivers/moteus_stm32/moteus_registers.h \
+ ../Drivers/moteus_stm32/moteus_protocol.h \
+ ../Drivers/moteus_stm32/moteus.h ../Core/Inc/end_effector.h \
+ ../Core/Inc/main.h ../Drivers/tmc2240_stm32/Inc/TMC2240.h \
+ ../Drivers/tmc2240_stm32/Inc/TMC2240_HW_Abstraction.h \
+ ../Drivers/STM32G4xx_HAL_Driver/Inc/stm32g4xx_hal_def.h \
+ ../Drivers/oled/include/oled.h ../Drivers/oled/u8g2/u8g2.h \
+ ../Drivers/oled/u8g2/u8x8.h
 ../Core/Inc/main.h:
 ../Drivers/STM32G4xx_HAL_Driver/Inc/stm32g4xx_hal.h:
 ../Core/Inc/stm32g4xx_hal_conf.h:
@@ -70,3 +80,19 @@ Core/Src/main.o: ../Core/Src/main.c ../Core/Inc/main.h \
 ../Drivers/BSP/STM32G4xx_Nucleo/stm32g4xx_nucleo.h:
 ../Drivers/BSP/STM32G4xx_Nucleo/stm32g4xx_nucleo_errno.h:
 ../Core/Inc/stm32g4xx_nucleo_conf.h:
+../Core/Inc/scara_fsm.h:
+../Core/Inc/scara.h:
+../Core/Inc/qdd_joint.h:
+../Drivers/moteus_stm32/moteus.h:
+../Drivers/moteus_stm32/moteus_types.h:
+../Drivers/moteus_stm32/moteus_registers.h:
+../Drivers/moteus_stm32/moteus_protocol.h:
+../Drivers/moteus_stm32/moteus.h:
+../Core/Inc/end_effector.h:
+../Core/Inc/main.h:
+../Drivers/tmc2240_stm32/Inc/TMC2240.h:
+../Drivers/tmc2240_stm32/Inc/TMC2240_HW_Abstraction.h:
+../Drivers/STM32G4xx_HAL_Driver/Inc/stm32g4xx_hal_def.h:
+../Drivers/oled/include/oled.h:
+../Drivers/oled/u8g2/u8g2.h:
+../Drivers/oled/u8g2/u8x8.h:

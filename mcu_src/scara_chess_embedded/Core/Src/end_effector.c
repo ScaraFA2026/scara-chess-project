@@ -18,10 +18,11 @@ bool tmc2240_test_spi(SPI_HandleTypeDef spi_bus){
 	uint8_t version = (uint8_t)(ioin >> 24);
 
 	if (version == 0x40) {
-	    printf("SPI COMMUNICATION TMC2240 PASS!!!");
+	    printf("SPI COMMUNICATION TMC2240 PASS!!!\n");
 		return true;
 	} else {
-		printf("SPI COMMUNICATION TMC2240 FAILED :(");
+		printf("SPI COMMUNICATION TMC2240 FAILED :( \n");
+		printf("we got ioin as %lu\n",ioin);
 		return false;
 	}
 
@@ -122,6 +123,7 @@ enum Res_t spin_motor(EndEffector_t *ef,uint32_t num_steps, GPIO_PinState dir){
         return ERR;
     }
 
+    printf("Running stepper motor \n");
     return DONE;
 }
 
@@ -186,9 +188,6 @@ EndEffector_t* end_effector_init(SPI_HandleTypeDef* spi_bus,TIM_HandleTypeDef* t
 	bool tmc_spi_test_pass = false;
 	EndEffector_t* ef = malloc(sizeof(EndEffector_t));
 
-	//Disable TMC Driver starting configs
-	HAL_GPIO_WritePin(ef->step_en_gpio_x,ef->step_en_pin,GPIO_PIN_SET);
-
 
 	ef->spi_bus = spi_bus;
 
@@ -206,6 +205,10 @@ EndEffector_t* end_effector_init(SPI_HandleTypeDef* spi_bus,TIM_HandleTypeDef* t
 
 	ef->htim = tim_ch;
 	ef->step_ch = step_ch;
+
+
+	//Disable TMC Driver starting configs
+	HAL_GPIO_WritePin(ef->step_en_gpio_x,ef->step_en_pin,GPIO_PIN_SET);
 
 
 
