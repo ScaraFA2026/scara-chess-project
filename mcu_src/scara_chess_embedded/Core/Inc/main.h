@@ -104,12 +104,12 @@ void Error_Handler(void);
 #define CS_SCREEN2_GPIO_Port GPIOA
 #define CS_SCREEN3_Pin GPIO_PIN_9
 #define CS_SCREEN3_GPIO_Port GPIOA
+#define OLED_DC_Pin GPIO_PIN_10
+#define OLED_DC_GPIO_Port GPIOA
 #define T_SWDIO_Pin GPIO_PIN_13
 #define T_SWDIO_GPIO_Port GPIOA
 #define T_SWCLK_Pin GPIO_PIN_14
 #define T_SWCLK_GPIO_Port GPIOA
-#define OLED_DC_Pin GPIO_PIN_15
-#define OLED_DC_GPIO_Port GPIOA
 #define OLED_RST_Pin GPIO_PIN_11
 #define OLED_RST_GPIO_Port GPIOC
 #define T_SWO_Pin GPIO_PIN_3
