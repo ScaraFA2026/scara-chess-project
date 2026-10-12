@@ -25,75 +25,86 @@ Scara_t* scara;
 
 OledBank oleds;
 const char* last_oled_status = NULL;
-static uint32_t pending_notification_id = 0;
+static uint32_t pending_notification_id = NO_PENDING;
 
-bool FDCAN_PollRx()
+static uint32_t fdcan_dlc_to_len(uint32_t dlc)
 {
-	//TODO check fifo level before pulling from rx queue
-	FDCAN_RxHeaderTypeDef rxHeader;
-
-	HAL_StatusTypeDef res = HAL_FDCAN_GetRxMessage(&hfdcan1,FDCAN_RX_FIFO0,&rxHeader,rxData);
-
-
-	if (res == HAL_OK)
-	{
-//		if(rxHeader.Identifier == START_CALIB_ID && (state ==  WAIT || state == BAD_STATE)){
-//			state = CALIBRATION;
-//		}
-//		else if(rxHeader.Identifier == JOINT_POS_CMD && state == READY){
-//			state = PICK;
-//		}
-		printf("MSG RECEIVED! ID: %lu\n",rxHeader.Identifier);
-	}
-	else if(res == HAL_ERROR)
-	{
-		FDCAN_ProtocolStatusTypeDef ps;
-		FDCAN_ErrorCountersTypeDef ec;
-		HAL_FDCAN_GetProtocolStatus(&hfdcan1, &ps);
-		HAL_FDCAN_GetErrorCounters(&hfdcan1, &ec);
-		printf("LEC=%lu DLEC=%lu BusOff=%lu RxErr=%lu TxErr=%lu\r\n",
-			   ps.LastErrorCode, ps.DataLastErrorCode, ps.BusOff,
-			   ec.RxErrorCnt, ec.TxErrorCnt);
-		printf("No MSG Received b/c error\n");
-		return false;
-	}
-	else{
-		printf("No MSG Received \n");
-	}
-
-    return true;
+    static const uint8_t len_table[16] =
+        {0, 1, 2, 3, 4, 5, 6, 7, 8, 12, 16, 20, 24, 32, 48, 64};
+    return len_table[dlc & 0xFU];
 }
 
-HAL_StatusTypeDef CAN_SendRTR(uint32_t can_id)
+bool FDCAN_PollRx(void)
 {
-    if (can_id > 0x7FFU) {
-        return HAL_ERROR;
+    bool got_any = false;
+
+    if (__HAL_FDCAN_GET_FLAG(&hfdcan1, FDCAN_FLAG_RX_FIFO1_MESSAGE_LOST)) {
+        __HAL_FDCAN_CLEAR_FLAG(&hfdcan1, FDCAN_FLAG_RX_FIFO1_MESSAGE_LOST);
+        printf("WARNING: FIFO1 overflowed, a frame was lost\r\n");
     }
 
+    while (HAL_FDCAN_GetRxFifoFillLevel(&hfdcan1, FDCAN_RX_FIFO1) > 0U) {
+        FDCAN_RxHeaderTypeDef rxHeader;
+        uint8_t buf[64];
+
+        if (HAL_FDCAN_GetRxMessage(&hfdcan1, FDCAN_RX_FIFO1, &rxHeader, buf) != HAL_OK) {
+            printf("RX fail reading FIFO1\r\n");
+            return got_any;
+        }
+        got_any = true;
+
+        if (rxHeader.IdType != FDCAN_STANDARD_ID) {
+            continue;
+        }
+
+        uint32_t len = fdcan_dlc_to_len(rxHeader.DataLength);
+        printf("MSG RECEIVED! ID: %lu LEN: %lu STATE: %d\r\n",
+               rxHeader.Identifier, len, (int)state);
+
+        switch (rxHeader.Identifier) {
+        case START_CALIB_ID:
+            if (state == WAIT || state == BAD_STATE) {
+                state = CALIBRATION;
+            }
+            break;
+
+        case JOINT_POS_CMD:
+            if (state == READY && len >= 24U) {
+                memcpy(rxData, buf, len);
+                pending_notification_id = NO_PENDING;   /* stop repeating CALIB_DONE */
+                state = PICK;
+                printf("Accepted joint command -> PICK\r\n");
+                return true;   /* leave anything else for the next READY */
+            }
+            break;
+
+        default:
+            break;
+        }
+    }
+
+    return got_any;
+}
+
+HAL_StatusTypeDef CAN_SendStatus(uint32_t can_id)
+{
     if (HAL_FDCAN_GetTxFifoFreeLevel(&hfdcan1) == 0U) {
         return HAL_BUSY;
     }
 
     FDCAN_TxHeaderTypeDef tx_header = {0};
-
     tx_header.Identifier          = can_id;
     tx_header.IdType              = FDCAN_STANDARD_ID;
-    tx_header.TxFrameType         = FDCAN_REMOTE_FRAME;
-    tx_header.DataLength          = FDCAN_DLC_BYTES_0;
+    tx_header.TxFrameType         = FDCAN_DATA_FRAME;
+    tx_header.DataLength          = FDCAN_DLC_BYTES_1;
     tx_header.ErrorStateIndicator = FDCAN_ESI_ACTIVE;
-    tx_header.BitRateSwitch       = FDCAN_BRS_OFF;
-    tx_header.FDFormat            = FDCAN_CLASSIC_CAN;
+    tx_header.BitRateSwitch       = FDCAN_BRS_ON;
+    tx_header.FDFormat            = FDCAN_FD_CAN;
     tx_header.TxEventFifoControl  = FDCAN_NO_TX_EVENTS;
-    tx_header.MessageMarker      = 0;
+    tx_header.MessageMarker       = 0;
 
-    /* Valid pointer for HAL; DLC=0 means no payload is sent. */
-    uint8_t unused_data = 0;
-
-    return HAL_FDCAN_AddMessageToTxFifoQ(
-        &hfdcan1,
-        &tx_header,
-        &unused_data
-    );
+    uint8_t data[1] = {0};
+    return HAL_FDCAN_AddMessageToTxFifoQ(&hfdcan1, &tx_header, data);
 }
 
 float convert_to_float(uint8_t* data){
@@ -180,7 +191,22 @@ void OLED_ShowPosition(
         Error_Handler();
     }
 }
+/* Throw away anything stale in FIFO1 (e.g. START_CALIB resends that piled up
+ * while calibration was blocking). */
+static void FDCAN_FlushFifo1(void)
+{
+    FDCAN_RxHeaderTypeDef h;
+    uint8_t b[64];
+    uint32_t n = 0;
 
+    while (HAL_FDCAN_GetRxFifoFillLevel(&hfdcan1, FDCAN_RX_FIFO1) > 0U) {
+        HAL_FDCAN_GetRxMessage(&hfdcan1, FDCAN_RX_FIFO1, &h, b);
+        n++;
+    }
+    if (n) {
+        printf("Flushed %lu stale frame(s) from FIFO1\r\n", n);
+    }
+}
 //NOTE: For Non Block Do I need to keep sending the same thing to the motors on interval??
 // Wallahi say it isn't so bruh
 
@@ -188,21 +214,26 @@ void run_fsm(void)
 {
     switch (state) {
     case WAIT:
-    	OLED_Init();
 
         OLED_ShowStatus("WAITING FOR CONNECTION");
         FDCAN_PollRx();
         break;
     case CALIBRATION:
         OLED_ShowStatus("CALIBRATING");
-        // TODO: SEND CALIB DONE CMD ON CAN
 
-        scara = scara_init();
-        if (!scara) state = BAD_STATE;
+        if (scara == NULL) {
+            scara = scara_init();
+            if (scara == NULL) {
+                printf("CALIBRATION: scara_init failed\r\n");
+                state = BAD_STATE;
+                break;
+            }
+        }
 
         scara_calibrate(scara);
+        FDCAN_FlushFifo1();
         state = READY;
-        CAN_SendRTR(CALIB_FINISH_ID);
+        CAN_SendStatus(CALIB_FINISH_ID);
         pending_notification_id = CALIB_PENDING;
         break;
 
@@ -210,10 +241,10 @@ void run_fsm(void)
         OLED_ShowStatus("READY!");
         FDCAN_PollRx();
         if(pending_notification_id == CALIB_PENDING){
-        	 CAN_SendRTR(CALIB_FINISH_ID);
+        	 CAN_SendStatus(CALIB_FINISH_ID);
         }
         else if(pending_notification_id == JOINT_DONE_PENDING){
-        	CAN_SendRTR(JOINT_MOVES_FINISHED);
+        	CAN_SendStatus(JOINT_MOVES_FINISHED);
         }
         break;
 
@@ -223,20 +254,23 @@ void run_fsm(void)
             float j1_angle   = convert_to_float(rxData + 4);
             float ef_dist_mm = convert_to_float(rxData + 8);
 
-            OLED_ShowPosition("PICK POSITION",j0_angle * 360,j1_angle * 360 ,ef_dist_mm * 360);
+            OLED_ShowPosition("PICK POSITION", j0_angle * 360, j1_angle * 360, ef_dist_mm);
 
-            move_to_pos_non_block(scara, j0_angle, j1_angle, ef_dist_mm);
-
+            if (!move_to_pos_non_block(scara, j0_angle, j1_angle, ef_dist_mm)) {
+                state = BAD_STATE;
+                break;
+            }
             waiting_for_pick = 1;
-            break;
         } else {
             if (scara_busy(scara)) return;
 
             waiting_for_pick = 0;
-            if (!pick_peice(scara)) state = BAD_STATE;
+            if (!pick_peice(scara)) {
+                state = BAD_STATE;
+                break;
+            }
             state = PLACE;
         }
-
         break;
 
     case PLACE:
@@ -277,16 +311,17 @@ void run_fsm(void)
 
             waiting_for_homing = 0;
             if (!pick_peice(scara)) state = BAD_STATE;
-            CAN_SendRTR(JOINT_MOVES_FINISHED);
+            CAN_SendStatus(JOINT_MOVES_FINISHED);
             state = READY;
         }
 
         break;
 
     case BAD_STATE:
+    	printf("BAD STATE\n");
         OLED_ShowStatus("ERROR: BAD STATE");
         // TODO: SEND BAD STATE TO JETSON
-        CAN_SendRTR(IN_BAD_STATE);
+        CAN_SendStatus(IN_BAD_STATE);
         break;
     default:
         return;

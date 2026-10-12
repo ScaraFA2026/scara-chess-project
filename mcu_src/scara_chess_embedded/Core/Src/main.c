@@ -73,6 +73,71 @@ static void MX_TIM2_Init(void);
 
 /* Private user code ---------------------------------------------------------*/
 /* USER CODE BEGIN 0 */
+/* Poll RX FIFO1 once. Returns true and fills id/data/len if a frame was read. */
+bool FDCAN_PollFifo1(uint32_t* id, uint8_t* data, uint32_t* len)
+{
+    static const uint8_t len_table[16] =
+        {0, 1, 2, 3, 4, 5, 6, 7, 8, 12, 16, 20, 24, 32, 48, 64};
+    static uint32_t last_idle_print = 0;
+
+    /* Warn if FIFO1 overflowed (frames dropped because we polled too slowly) */
+    if (__HAL_FDCAN_GET_FLAG(&hfdcan1, FDCAN_FLAG_RX_FIFO1_MESSAGE_LOST)) {
+        __HAL_FDCAN_CLEAR_FLAG(&hfdcan1, FDCAN_FLAG_RX_FIFO1_MESSAGE_LOST);
+        printf("[FIFO1] WARNING: message lost (FIFO1 overflowed)\r\n");
+    }
+
+    uint32_t fill = HAL_FDCAN_GetRxFifoFillLevel(&hfdcan1, FDCAN_RX_FIFO1);
+
+    if (fill == 0U) {
+        /* Rate-limited idle status so you know the poll is running */
+        if (HAL_GetTick() - last_idle_print >= 1000U) {
+            last_idle_print = HAL_GetTick();
+
+            FDCAN_ErrorCountersTypeDef ec;
+            FDCAN_ProtocolStatusTypeDef ps;
+            HAL_FDCAN_GetErrorCounters(&hfdcan1, &ec);
+            HAL_FDCAN_GetProtocolStatus(&hfdcan1, &ps);
+
+            printf("[FIFO1] empty | FIFO0=%lu RxErr=%lu TxErr=%lu "
+                   "LEC=%lu DLEC=%lu BusOff=%lu ErrPassive=%lu\r\n",
+                   HAL_FDCAN_GetRxFifoFillLevel(&hfdcan1, FDCAN_RX_FIFO0),
+                   ec.RxErrorCnt, ec.TxErrorCnt,
+                   ps.LastErrorCode, ps.DataLastErrorCode,
+                   ps.BusOff, ps.ErrorPassive);
+        }
+        return false;
+    }
+
+    printf("[FIFO1] %lu frame(s) waiting\r\n", fill);
+
+    FDCAN_RxHeaderTypeDef hdr;
+    if (HAL_FDCAN_GetRxMessage(&hfdcan1, FDCAN_RX_FIFO1, &hdr, data) != HAL_OK) {
+        printf("[FIFO1] ERROR: GetRxMessage failed, HAL err=0x%08lX\r\n",
+               HAL_FDCAN_GetError(&hfdcan1));
+        return false;
+    }
+
+    *id  = hdr.Identifier;
+    *len = len_table[hdr.DataLength & 0xFU];
+
+    printf("[FIFO1] RX ID=0x%03lX (%lu) %s %s %s ESI=%s filter=%lu LEN=%lu\r\n",
+           hdr.Identifier, hdr.Identifier,
+           (hdr.IdType == FDCAN_STANDARD_ID) ? "STD" : "EXT",
+           (hdr.FDFormat == FDCAN_FD_CAN) ? "FD" : "CLASSIC",
+           (hdr.BitRateSwitch == FDCAN_BRS_ON) ? "BRS" : "noBRS",
+           (hdr.ErrorStateIndicator == FDCAN_ESI_PASSIVE) ? "passive" : "active",
+           hdr.FilterIndex,
+           *len);
+
+    printf("[FIFO1] DATA:");
+    for (uint32_t i = 0; i < *len; i++) {
+        printf(" %02X", data[i]);
+    }
+    printf("\r\n");
+
+    return true;
+}
+
 bool FDCAN_TestTx(void)
 {
     FDCAN_TxHeaderTypeDef txHeader = {0};
@@ -143,36 +208,37 @@ int main(void)
   MX_TIM4_Init();
   MX_TIM2_Init();
   /* USER CODE BEGIN 2 */
+  OLED_Init();
+
   if (HAL_FDCAN_ConfigGlobalFilter(&hfdcan1,
-          FDCAN_ACCEPT_IN_RX_FIFO0,   // non-matching standard IDs
-          FDCAN_ACCEPT_IN_RX_FIFO0,   // non-matching extended IDs
-          FDCAN_REJECT_REMOTE,
-          FDCAN_REJECT_REMOTE) != HAL_OK)
+		  FDCAN_ACCEPT_IN_RX_FIFO0,   // non-matching standard IDs
+		  FDCAN_ACCEPT_IN_RX_FIFO0,   // non-matching extended IDs
+		  FDCAN_REJECT_REMOTE,
+		  FDCAN_REJECT_REMOTE) != HAL_OK)
+  {
+	  Error_Handler();
+  }
+
+  FDCAN_FilterTypeDef app_filter = {0};
+  app_filter.IdType       = FDCAN_STANDARD_ID;
+  app_filter.FilterIndex  = 0;
+  app_filter.FilterType   = FDCAN_FILTER_RANGE;
+  app_filter.FilterConfig = FDCAN_FILTER_TO_RXFIFO1;
+  app_filter.FilterID1    = START_CALIB_ID;
+  app_filter.FilterID2    = IN_BAD_STATE;
+  if (HAL_FDCAN_ConfigFilter(&hfdcan1, &app_filter) != HAL_OK)
+  {
+	  Error_Handler();
+  }
+  if (HAL_FDCAN_ConfigRxFifoOverwrite(&hfdcan1, FDCAN_RX_FIFO1,
+                                      FDCAN_RX_FIFO_OVERWRITE) != HAL_OK)
   {
       Error_Handler();
   }
 
-  // Needed for the STM32 to TRANSMIT reliably at 5 Mbit/s data phase
-  // (offset = DataPrescaler * DataTimeSeg1 = 1 * 22)
   HAL_FDCAN_ConfigTxDelayCompensation(&hfdcan1, 22, 0);
   HAL_FDCAN_EnableTxDelayCompensation(&hfdcan1);
 
-  if (HAL_FDCAN_Start(&hfdcan1) != HAL_OK)
-  {
-      Error_Handler();
-  }
-
-//  QDDJoint_t* j0 = NULL;
-//  j0 =  qdd_joint_init(&hfdcan1,QDD_J0_ID,
-//			CS_J0_ENCODER_GPIO_Port,CS_J0_ENCODER_Pin,
-//			J0_HALL_GPIO_Port,J0_HALL_Pin,
-//			J0_GEAR_RATIO);
-
-  QDDJoint_t* j1 = NULL;
-  j1 = 	qdd_joint_init(&hfdcan1,QDD_J1_ID,
-			CS_J1_ENCODER_GPIO_Port,CS_J1_ENCODER_Pin,
-			J1_HALL_GPIO_Port,J1_HALL_Pin,
-			J1_GEAR_RATIO);
   /* USER CODE END 2 */
 
   /* Initialize led */
@@ -192,24 +258,31 @@ int main(void)
     Error_Handler();
   }
 
-//  qdd_joint_stop(j0);
-//  qdd_joint_stop(j1);
-  printf("Starting\n");
   /* Infinite loop */
   /* USER CODE BEGIN WHILE */
-  while (1)
-  {
+	  HAL_GPIO_WritePin(GPIOC, CS_J0_ENCODER_Pin | CS_J1_ENCODER_Pin |
+							   CS_J2_SETUP_Pin   | CS_SCREEN1_Pin, GPIO_PIN_SET);
+	  HAL_GPIO_WritePin(GPIOA, CS_SCREEN2_Pin | CS_SCREEN3_Pin, GPIO_PIN_SET);
+
+	  /* Keep the TMC2240 output stage disabled (EN is active low) until configured */
+	  HAL_GPIO_WritePin(STEP_EN_GPIO_Port, STEP_EN_Pin, GPIO_PIN_SET);
 
 
-//	  qdd_send_pos_block(j0,0.5);
-	  qdd_send_pos_block(j1,1.0);
-	  HAL_Delay(500);
-	  qdd_send_pos_block(j1,0.0);
-	  HAL_Delay(500);
-	  /* USER CODE END WHILE */
+	if (moteus_can_init(&hfdcan1) != HAL_OK)
+	{
+		printf("FAILED TO START MOTEUS\n");
+		Error_Handler();
+	}
 
-    /* USER CODE BEGIN 3 */
-  }
+	printf("starting fsm!\n");
+	while(1)
+	  {
+		run_fsm();
+		HAL_Delay(20);
+   /* USER CODE END WHILE */
+   /* USER CODE BEGIN 3 */
+	  }
+
   /* USER CODE END 3 */
 }
 
@@ -289,7 +362,7 @@ static void MX_FDCAN1_Init(void)
   hfdcan1.Init.DataSyncJumpWidth = 11;
   hfdcan1.Init.DataTimeSeg1 = 22;
   hfdcan1.Init.DataTimeSeg2 = 11;
-  hfdcan1.Init.StdFiltersNbr = 0;
+  hfdcan1.Init.StdFiltersNbr = 1;
   hfdcan1.Init.ExtFiltersNbr = 0;
   hfdcan1.Init.TxFifoQueueMode = FDCAN_TX_FIFO_OPERATION;
   if (HAL_FDCAN_Init(&hfdcan1) != HAL_OK)

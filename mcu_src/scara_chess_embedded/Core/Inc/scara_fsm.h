@@ -13,16 +13,16 @@
 #include "oled.h"
 #include "string.h"
 //CAN IDs
-#define START_CALIB_ID			2
-#define CALIB_FINISH_ID 		3
-#define JOINT_POS_CMD   		4
-#define JOINT_MOVES_FINISHED	5
-#define IN_BAD_STATE			6
+#define START_CALIB_ID			3
+#define CALIB_FINISH_ID 		4
+#define JOINT_POS_CMD   		5
+#define JOINT_MOVES_FINISHED	6
+#define IN_BAD_STATE			7
 //OLED
 #define APP_OLED 				OLED_1
 #define CALIB_PENDING 			0
-#define JOINT_DONE_PENDING		2
-
+#define JOINT_DONE_PENDING		1
+#define NO_PENDING 				0xFF
 
 typedef enum state{
 	WAIT,

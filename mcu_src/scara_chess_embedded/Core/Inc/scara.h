@@ -12,9 +12,11 @@
 #include "end_effector.h"
 #include "main.h"
 
+#define QDD_POS_TOL_REV    0.01f
+#define QDD_VEL_TOL_REV_S  0.05f
 
-#define QDD_J0_ID 		0
-#define QDD_J1_ID 		1
+#define QDD_J0_ID 		1
+#define QDD_J1_ID 		2
 
 #define J0_GEAR_RATIO 	1
 #define J1_GEAR_RATIO  	1

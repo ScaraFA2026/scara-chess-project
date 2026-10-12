@@ -104,6 +104,7 @@ void end_effector_configure_tmc_regs(EndEffector_t* ef);
 
 enum Res_t spin_motor(EndEffector_t *ef,uint32_t num_steps, GPIO_PinState dir);
 
+//TODO currently it is relative build absolute height with hall
 bool end_effector_move_z(EndEffector_t* ef,float dist_mm);
 
 bool distance_to_steps(float distance_mm,uint32_t *steps);
