@@ -42,7 +42,9 @@ Core/Src/scara_fsm.o: ../Core/Src/scara_fsm.c ../Core/Inc/scara_fsm.h \
  ../Core/Inc/stm32g4xx_nucleo_conf.h \
  ../Drivers/tmc2240_stm32/Inc/TMC2240.h \
  ../Drivers/tmc2240_stm32/Inc/TMC2240_HW_Abstraction.h \
- ../Drivers/STM32G4xx_HAL_Driver/Inc/stm32g4xx_hal_def.h
+ ../Drivers/STM32G4xx_HAL_Driver/Inc/stm32g4xx_hal_def.h \
+ ../Drivers/oled/include/oled.h ../Drivers/oled/u8g2/u8g2.h \
+ ../Drivers/oled/u8g2/u8x8.h
 ../Core/Inc/scara_fsm.h:
 ../Core/Inc/scara.h:
 ../Core/Inc/qdd_joint.h:
@@ -91,3 +93,6 @@ Core/Src/scara_fsm.o: ../Core/Src/scara_fsm.c ../Core/Inc/scara_fsm.h \
 ../Drivers/tmc2240_stm32/Inc/TMC2240.h:
 ../Drivers/tmc2240_stm32/Inc/TMC2240_HW_Abstraction.h:
 ../Drivers/STM32G4xx_HAL_Driver/Inc/stm32g4xx_hal_def.h:
+../Drivers/oled/include/oled.h:
+../Drivers/oled/u8g2/u8g2.h:
+../Drivers/oled/u8g2/u8x8.h:

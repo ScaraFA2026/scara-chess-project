@@ -27,25 +27,25 @@ Idx Name          Size      VMA       LMA       File off  Algn
                   ALLOC
  11 .ARM.attributes 00000030  00000000  00000000  0000c1e8  2**0
                   CONTENTS, READONLY
- 12 .debug_info   00017bdf  00000000  00000000  0000c218  2**0
+ 12 .debug_info   00017b2a  00000000  00000000  0000c218  2**0
                   CONTENTS, READONLY, DEBUGGING, OCTETS
- 13 .debug_abbrev 00002d15  00000000  00000000  00023df7  2**0
+ 13 .debug_abbrev 00002cd5  00000000  00000000  00023d42  2**0
                   CONTENTS, READONLY, DEBUGGING, OCTETS
- 14 .debug_aranges 000015c0  00000000  00000000  00026b10  2**3
+ 14 .debug_aranges 000015b8  00000000  00000000  00026a18  2**3
                   CONTENTS, READONLY, DEBUGGING, OCTETS
- 15 .debug_rnglists 000010f4  00000000  00000000  000280d0  2**0
+ 15 .debug_rnglists 000010ed  00000000  00000000  00027fd0  2**0
                   CONTENTS, READONLY, DEBUGGING, OCTETS
- 16 .debug_macro  00003a82  00000000  00000000  000291c4  2**0
+ 16 .debug_macro  00003a82  00000000  00000000  000290bd  2**0
                   CONTENTS, READONLY, DEBUGGING, OCTETS
- 17 .debug_line   00017891  00000000  00000000  0002cc46  2**0
+ 17 .debug_line   00017858  00000000  00000000  0002cb3f  2**0
                   CONTENTS, READONLY, DEBUGGING, OCTETS
- 18 .debug_str    0010610f  00000000  00000000  000444d7  2**0
+ 18 .debug_str    001060ea  00000000  00000000  00044397  2**0
                   CONTENTS, READONLY, DEBUGGING, OCTETS
- 19 .comment      00000043  00000000  00000000  0014a5e6  2**0
+ 19 .comment      00000043  00000000  00000000  0014a481  2**0
                   CONTENTS, READONLY
- 20 .debug_frame  00006d8c  00000000  00000000  0014a62c  2**2
+ 20 .debug_frame  00006d68  00000000  00000000  0014a4c4  2**2
                   CONTENTS, READONLY, DEBUGGING, OCTETS
- 21 .debug_line_str 0000006c  00000000  00000000  001513b8  2**0
+ 21 .debug_line_str 0000006c  00000000  00000000  0015122c  2**0
                   CONTENTS, READONLY, DEBUGGING, OCTETS
 
 Disassembly of section .text:

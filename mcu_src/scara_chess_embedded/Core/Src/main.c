@@ -574,48 +574,7 @@ static void MX_GPIO_Init(void)
 }
 
 /* USER CODE BEGIN 4 */
-void tmc2240_readWriteSPI(uint16_t icID,
-                          uint8_t *data,
-                          size_t dataLength)
-{
-    if (icID != 0 || dataLength != 5) {
-        Error_Handler();
-        return;
-    }
 
-    uint8_t tx[5];
-    uint8_t rx[5];
-
-    memcpy(tx, data, 5);
-
-    // Select TMC2240
-    HAL_GPIO_WritePin(TMC_CS_GPIO_Port,
-                      TMC_CS_Pin,
-                      GPIO_PIN_RESET);
-
-    // Send and receive one 40-bit SPI frame
-    HAL_StatusTypeDef status =
-        HAL_SPI_TransmitReceive(
-            &hspi3,
-            tx,
-            rx,
-            5,
-            100
-        );
-
-    // Deselect TMC2240
-    HAL_GPIO_WritePin(TMC_CS_GPIO_Port,
-                      TMC_CS_Pin,
-                      GPIO_PIN_SET);
-
-    if (status != HAL_OK) {
-        Error_Handler();
-        return;
-    }
-
-    // Pass the received data back to the library
-    memcpy(data, rx, 5);
-}
 /* USER CODE END 4 */
 
 /**

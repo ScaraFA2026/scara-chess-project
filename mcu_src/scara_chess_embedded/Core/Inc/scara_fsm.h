@@ -10,14 +10,19 @@
 
 #include "scara.h"
 #include "stm32g4xx_hal_fdcan.h"
-
+#include "oled.h"
+#include "string.h"
 //CAN IDs
-#define J0_CAN_ID 				0
-#define J1_CAN_ID				1
 #define START_CALIB_ID			2
 #define CALIB_FINISH_ID 		3
 #define JOINT_POS_CMD   		4
 #define JOINT_MOVES_FINISHED	5
+#define IN_BAD_STATE			6
+//OLED
+#define APP_OLED 				OLED_1
+#define CALIB_PENDING 			0
+#define JOINT_DONE_PENDING		2
+
 
 typedef enum state{
 	WAIT,
@@ -29,8 +34,16 @@ typedef enum state{
 	BAD_STATE
 }State_t;
 
-State_t arm_state = WAIT;
 
+
+bool FDCAN_PollRx();
+HAL_StatusTypeDef CAN_SendRTR(uint32_t can_id);
+
+float convert_to_float(uint8_t* data);
+
+static void OLED_ShowPosition(const char* title,float j0_angle,float j1_angle,float ef_dist_mm);
+static void OLED_ShowStatus(const char* status);
+void OLED_Init(void);
 
 void run_fsm();
 
