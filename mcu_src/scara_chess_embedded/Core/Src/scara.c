@@ -10,45 +10,45 @@ extern FDCAN_HandleTypeDef hfdcan1;
 extern SPI_HandleTypeDef hspi3;
 extern TIM_HandleTypeDef htim1;
 
-Scara_t* scara_init(){
-	Scara_t* scara = malloc(sizeof(Scara_t));
-	if(scara == NULL){
-		return NULL;
-	}
+Scara_t* scara_init(void)
+{
+    Scara_t* scara = calloc(1, sizeof(Scara_t));   /* zeroed: j0/j1/ef start NULL */
+    if (scara == NULL) {
+        printf("scara_init: out of memory\r\n");
+        return NULL;
+    }
 
-	scara->j0 = qdd_joint_init(&hfdcan1,QDD_J0_ID,
-			CS_J0_ENCODER_GPIO_Port,CS_J0_ENCODER_Pin,
-			J0_HALL_GPIO_Port,J0_HALL_Pin,
-			J0_GEAR_RATIO);
+    scara->j0 = qdd_joint_init(&hfdcan1, QDD_J0_ID,
+            CS_J0_ENCODER_GPIO_Port, CS_J0_ENCODER_Pin,
+            J0_HALL_GPIO_Port, J0_HALL_Pin,
+            J0_GEAR_RATIO);
+    if (scara->j0 == NULL) {
+        printf("scara_init: failed to initialize j0 qdd joint\r\n");
+        goto fail;
+    }
 
-	if(!scara->j0){
-		printf("failed to initialize j0 qdd joint");
+    scara->j1 = qdd_joint_init(&hfdcan1, QDD_J1_ID,
+            CS_J1_ENCODER_GPIO_Port, CS_J1_ENCODER_Pin,
+            J1_HALL_GPIO_Port, J1_HALL_Pin,
+            J1_GEAR_RATIO);
+    if (scara->j1 == NULL) {
+        printf("scara_init: failed to initialize j1 qdd joint\r\n");
+        goto fail;
+    }
+
+    scara->ef = end_effector_init(&hspi3, &htim1, TIM_CHANNEL_1);
+    if (scara->ef == NULL) {
+        printf("scara_init: failed to initialize end-effector\r\n");
+        goto fail;
+    }
+
+    return scara;
+
+	fail:
+		if (scara->j0) qdd_joint_destroy(scara->j0);
+		if (scara->j1) qdd_joint_destroy(scara->j1);
 		free(scara);
 		return NULL;
-	}
-
-	scara->j0 = qdd_joint_init(&hfdcan1,QDD_J1_ID,
-			CS_J1_ENCODER_GPIO_Port,CS_J1_ENCODER_Pin,
-			J1_HALL_GPIO_Port,J1_HALL_Pin,
-			J1_GEAR_RATIO);
-
-	if(!scara->j1){
-		printf("failed to initialize j1 qdd joint");
-		qdd_joint_destroy(scara->j0);
-		free(scara);
-		return NULL;
-	}
-
-	scara->ef = end_effector_init(&hspi3,&htim1,TIM_CHANNEL_1);
-	if(!scara->ef){
-		printf("failed to initialize j1 qdd joint");
-		qdd_joint_destroy(scara->j0);
-		qdd_joint_destroy(scara->j1);
-		free(scara);
-		return NULL;
-	}
-
-	return scara;
 }
 
 void scara_calibrate(Scara_t* scara){
@@ -87,6 +87,14 @@ bool move_to_pos_block(Scara_t* scara, float j0_angle,float j1_angle, float ef_d
 	while(end_effector_check_busy(scara->ef)) continue;
 
 	return true;
+}
+
+bool scara_busy(Scara_t* scara){
+	bool j0_busy = qdd_check_joint_busy(scara->j0);
+	bool j1_busy = qdd_check_joint_busy(scara->j1);
+	bool ef_busy = end_effector_check_busy(scara->ef);
+
+	return j0_busy || j1_busy || ef_busy;
 }
 
 bool move_to_pos_non_block(Scara_t* scara, float j0_angle,float j1_angle, float ef_dist_mm){

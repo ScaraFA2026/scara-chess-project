@@ -13,11 +13,13 @@
 #include "moteus.h"
 #include <stdlib.h>
 #include <stdio.h>
+#include <math.h>
 
-#define REVOLUTIONS_S 	1.0f
+#define REVOLUTIONS_S 	0.0f
 #define MAX_TORQUE		2.0f
 
-
+#define QDD_POS_TOL_REV    0.01f
+#define QDD_VEL_TOL_REV_S  0.05f
 
 typedef struct __QDDJoint{
 
@@ -33,6 +35,7 @@ typedef struct __QDDJoint{
 	uint8_t gear_ratio;
 	//float offset;
 
+	float target_rev;
 	bool calibrated;
 	bool is_busy;
 }QDDJoint_t;

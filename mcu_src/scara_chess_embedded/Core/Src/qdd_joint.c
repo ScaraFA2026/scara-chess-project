@@ -8,6 +8,8 @@ QDDJoint_t* qdd_joint_init(FDCAN_HandleTypeDef *hfdcan, uint32_t motor_id,
 					GPIO_TypeDef* hall_gpio_type, uint16_t hall_pin,
 					uint8_t gear_ratio){
 
+
+
 	QDDJoint_t* joint = malloc(sizeof(QDDJoint_t));
 
 	joint->motor = moteus_init(hfdcan,motor_id);
@@ -31,6 +33,7 @@ QDDJoint_t* qdd_joint_init(FDCAN_HandleTypeDef *hfdcan, uint32_t motor_id,
 
 	joint->is_busy = 0;
 
+//	moteus_set_auto_recover(joint->motor, true);
 	return joint;
 }
 
@@ -88,12 +91,16 @@ void qdd_calibrate(QDDJoint_t* joint){
 	//TODO decide if I need to store joint offset or not in the QDDJoint_t struct
 
 	//For Now to Mock a Calibration make the motor rotate once slowly
-	float target_rev = (float)joint->gear_ratio;
-	qdd_send_pos_block(joint,target_rev);
-
-	target_rev = 0.0f;
-	qdd_send_pos_block(joint,target_rev);
-
+	qdd_joint_stop(joint);
+	for (int i = 0; i < 50; i++) {
+		qdd_send_pos_block(joint, 0.5f);
+		HAL_Delay(20);
+	}
+	for (int i = 0; i < 50; i++) {
+		qdd_send_pos_block(joint, 0.0f);
+		HAL_Delay(20);
+	}
+	qdd_joint_stop(joint);
 	joint->calibrated = 1;
 }
 
@@ -120,32 +127,46 @@ bool qdd_send_pos_block(QDDJoint_t* joint, float target_rev){
 	cmd.max_torque = MAX_TORQUE;
 
 	const moteus_result_t* r = moteus_set_position(joint->motor,&cmd);
-	if(r){
-		printf("Command Sent. Current Position %.3f\n",r->position);
+	if (r && r->mode == MOTEUS_MODE_POSITION) {
+		printf("Pos=%.3f\r\n", r->position);
 		return true;
-	}else{
-		printf("Command Failed on Motor: %d\n",joint->motor->id);
-		return false;
 	}
+	if (r) {
+		printf("Motor %d not in position mode: Mode=%s Fault=%s\r\n",
+		       joint->motor->id, moteus_mode_str(r->mode), moteus_fault_str(r->fault));
+	} else {
+		printf("Command Failed on Motor: %d\r\n", joint->motor->id);
+	}
+	return false;
 }
 
-HAL_StatusTypeDef qdd_send_pos_non_block(QDDJoint_t* joint, float target_rev){
-	moteus_position_cmd_t cmd = MOTEUS_POSITION_CMD_DEFAULT;
-	cmd.position = target_rev;
-	cmd.velocity = REVOLUTIONS_S;
-	cmd.max_torque = MAX_TORQUE;
 
-	HAL_StatusTypeDef res = moteus_begin_position(joint->motor,&cmd);
-	return res;
+
+HAL_StatusTypeDef qdd_send_pos_non_block(QDDJoint_t* joint, float target_rev){
+    moteus_position_cmd_t cmd = MOTEUS_POSITION_CMD_DEFAULT;
+    cmd.position   = target_rev;
+    cmd.velocity   = 0.0f;
+    cmd.max_torque = MAX_TORQUE;
+
+    HAL_StatusTypeDef res = moteus_begin_position(joint->motor, &cmd);
+    if (res == HAL_OK) {
+        joint->target_rev = target_rev;
+        joint->is_busy = 1;
+    }
+    return res;
 }
 
 bool qdd_check_joint_busy(QDDJoint_t* joint){
-	if (moteus_poll(joint->motor) && joint->is_busy) {
-	    printf("Position: %.3f\n", joint->motor->result.position);
-	    joint->is_busy = 0;
-	}
+    if (!joint->is_busy) return false;
 
-	return joint->is_busy;
+    const moteus_result_t* r = moteus_set_query(joint->motor);
+    if (r == NULL) return true;   /* no reply this time, check again next loop */
+
+    if (fabsf(r->position - joint->target_rev) < QDD_POS_TOL_REV &&
+        fabsf(r->velocity) < QDD_VEL_TOL_REV_S) {
+        joint->is_busy = 0;
+    }
+    return joint->is_busy;
 }
 
 bool qdd_joint_apply_torque(QDDJoint_t* joint, float torque_nm){
