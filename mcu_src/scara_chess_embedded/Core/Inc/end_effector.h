@@ -26,11 +26,10 @@
 #include "stm32g4xx_hal_gpio.h"
 #include "stm32g4xx.h"
 
-//#define STEP_EN_ON 1
-//#define STEP_EN_OFF 0
 
-//#define ELECTRO_MAGNET_ON 1
-//#define ELECTRO_MAGNET_OFF 0
+//define electromagnet toggling
+#define ELECTRO_MAGNET_ON 	GPIO_PIN_SET
+#define ELECTRO_MAGNET_OFF 	GPIO_PIN_RESET
 
 #define TMC_CS_GPIO_Port 		CS_J2_SETUP_GPIO_Port
 #define TMC_CS_Pin 				CS_J2_SETUP_Pin
@@ -90,19 +89,16 @@ typedef struct __EndEffector{
 	TIM_HandleTypeDef* htim;
 	uint32_t step_ch;
 
-	//TODO: How to handle if end-effector is busy?? (Callback Potentially?)
-	//	bool busy;
+	float absolute_height;
 }EndEffector_t;
 
 
 //==========================================	INTERFACE BEGIN	=================================//
-//Res_t switch_tmc_oled_spi_mode(SPI_HandleTypeDef* spi_bus); (IDK if I need this function)
+
 
 EndEffector_t* end_effector_init(SPI_HandleTypeDef* spi_bus,TIM_HandleTypeDef* tim_ch,uint32_t step_ch);
 
-void end_effector_configure_tmc_regs(EndEffector_t* ef);
-
-enum Res_t spin_motor(EndEffector_t *ef,uint32_t num_steps, GPIO_PinState dir);
+void calibrate_end_effector(EndEffector_t* ef);
 
 //TODO currently it is relative build absolute height with hall
 bool end_effector_move_z(EndEffector_t* ef,float dist_mm);

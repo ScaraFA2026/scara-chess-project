@@ -28,55 +28,31 @@ bool tmc2240_test_spi(SPI_HandleTypeDef spi_bus){
 
 }
 
-// IDK IF I NEED THIS FUNCTION
-//Res_t switch_tmc_oled_spi_mode(SPI_HandleTypeDef* spi_bus){
-//	if (HAL_SPI_GetState(spi_bus) != HAL_SPI_STATE_READY)
-//	{
-//		printf("SPI is busy!\n");
-//		return BUSY;
-//	}
-//	//TODO Make Every SPI2 CS Pin High
-//
-//	HAL_GPIO_WritePin(CS_J0_ENCODER_GPIO_Port,CS_J0_ENCODER_Pin,GPIO_PIN_SET);
-//	HAL_GPIO_WritePin(CS_J1_ENCODER_GPIO_Port,CS_J1_ENCODER_Pin,GPIO_PIN_SET);
-//	HAL_GPIO_WritePin(TMC_CS_GPIO_Port,TMC_CS_Pin,GPIO_PIN_SET);
-//
-//	spi_bus->Init.Mode = SPI_MODE_MASTER;
-//	spi_bus->Init.Direction = SPI_DIRECTION_2LINES;
-//	spi_bus->Init.DataSize = SPI_DATASIZE_8BIT;
-//
-//	spi_bus->Init.CLKPolarity = SPI_POLARITY_HIGH;
-//	spi_bus->Init.CLKPhase = SPI_PHASE_2EDGE;
-//
-//	spi_bus->Init.NSS = SPI_NSS_SOFT;
-//	spi_bus->Init.BaudRatePrescaler = SPI_BAUDRATEPRESCALER_64;
-//	spi_bus->Init.FirstBit = SPI_FIRSTBIT_MSB;
-//	spi_bus->Init.TIMode = SPI_TIMODE_DISABLE;
-//	spi_bus->Init.CRCCalculation = SPI_CRCCALCULATION_DISABLE;
-//
-//	spi_bus->Init.CRCPolynomial = 7;
-//	spi_bus->Init.CRCLength = SPI_CRC_LENGTH_DATASIZE;
-//	spi_bus->Init.NSSPMode = SPI_NSS_PULSE_DISABLE;
-//
-//	if (HAL_SPI_Init(&spi_bus) != HAL_OK)
-//	{
-//	  printf("Failed to Switch to TMC SPI Config.\n");
-//	  Error_Handler();
-//	  return ERR;
-//	}
-//	return DONE;
-//}
 
+bool check_spin_err(uint32_t num_steps){
+	if (ef == NULL){
+		printf("Invalid end-effector type\r\n");
+		return false;
+	}
+	else if(ef->htim == NULL){
+		printf("Invalid Timer Handler\r\n");
+		return false;
+	}
+	else if(num_steps == 0){
+		printf("Sent 0 steps\r\n");
+		return false;
+	}
+	else if(num_steps > 65536U){
+		printf("Steps are out of bounds\r\n");
+		return false;
+	}
 
+	return true;
+}
 
+static enum Res_t spin_motor(EndEffector_t *ef,uint32_t num_steps, GPIO_PinState dir){
 
-enum Res_t spin_motor(EndEffector_t *ef,uint32_t num_steps, GPIO_PinState dir){
-
-    if (ef == NULL || ef->htim == NULL || num_steps == 0 || num_steps > 65536U)
-    {
-    	printf("Invalid end-effector type, or invalid timer handler or invalid step count \n");
-        return ERR;
-    }
+	check_spin_err(num_steps);
 
     TIM_HandleTypeDef *htim = ef->htim;
     TIM_TypeDef *tim = htim->Instance;
@@ -113,8 +89,7 @@ enum Res_t spin_motor(EndEffector_t *ef,uint32_t num_steps, GPIO_PinState dir){
 
     __HAL_TIM_CLEAR_FLAG(htim, TIM_FLAG_UPDATE);
 
-
-    //TODO: Ensure TMC2240 direction setup time is met here
+    HAL_Delay(1); //setup delay
 
     // Start hardware STEP generation
     if (HAL_TIM_PWM_Start(htim, ef->step_ch) != HAL_OK)
@@ -151,18 +126,20 @@ bool distance_to_steps(float distance_mm,uint32_t *steps)
 }
 
 bool end_effector_move_z(EndEffector_t* ef,float dist_mm){
+
 	enum Res_t r_spin;
 	uint32_t steps = 0;
 	bool r_dist_to_steps = distance_to_steps(dist_mm,&steps);
+	GPIO_PinState spin_dir = dist_mm < 0.0f ? CCW_DIR : CW_DIR;
 
 	if(!r_dist_to_steps)return false;
 
-	GPIO_PinState dir = dist_mm < 0.0f ? CCW_DIR : CW_DIR;
-	r_spin = spin_motor(ef,steps,dir);
+
+	r_spin = spin_motor(ef,steps,spin_dir);
 
 	while(r_spin == BUSY){
 		printf("Motor on End-Effector is busy\n");
-		r_spin =  spin_motor(ef,steps,CW_DIR);
+		r_spin =  spin_motor(ef,steps,spin_dir);
 	}
 	if(r_spin == ERR){
 		printf("Failed to start spinning motor");
@@ -174,6 +151,7 @@ bool end_effector_move_z(EndEffector_t* ef,float dist_mm){
 
 bool end_effector_magnetize(EndEffector_t* ef){
 	//TODO: Implement Magnetize Logic
+
 	return true;
 }
 
