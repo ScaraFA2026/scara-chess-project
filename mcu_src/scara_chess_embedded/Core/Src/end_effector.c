@@ -72,14 +72,14 @@ static enum Res_t spin_motor(EndEffector_t *ef,uint32_t num_steps, GPIO_PinState
     // Enable hardware one-pulse mode
     tim->CR1 |= TIM_CR1_OPM;
 
-    // Set the number of PWM periods
+    // Set the number of PWM periods (Goes from 0 to num_steps -1)
     tim->RCR = num_steps - 1;
     htim->Init.RepetitionCounter = num_steps - 1;
 
     // Reload the timer's internal repetition counter
     if (HAL_TIM_GenerateEvent(htim, TIM_EVENTSOURCE_UPDATE) != HAL_OK)
     {
-    	printf("Failed to generate timer handler information update");
+    	printf("Failed to generate timer handler information update \n");
         return ERR;
     }
 
