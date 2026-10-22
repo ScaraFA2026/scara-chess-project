@@ -2,7 +2,7 @@
 #define APP_BUILD_H
 /* Branch default. Override for an explicitly selected diagnostic build. */
 #ifndef APP_DIAGNOSTIC
-#define APP_DIAGNOSTIC 0
+#define APP_DIAGNOSTIC 1
 #endif
 #ifndef APP_DIAGNOSTIC_MASK
 #define APP_DIAGNOSTIC_MASK 0U
