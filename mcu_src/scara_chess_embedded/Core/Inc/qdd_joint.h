@@ -1,70 +1,65 @@
-/*
- * qdd_joints.h
- *
- *  Created on: Oct 9, 2026
- *      Author: nithin
- */
-//TODO Instead of Revolutions take joint angles for a function interface...
-
 #ifndef INC_QDD_JOINT_H_
 #define INC_QDD_JOINT_H_
-
-#include <stdbool.h>
-#include "moteus.h"
-#include <stdlib.h>
-#include <stdio.h>
 #include <math.h>
+#include "moteus.h"
+#include "control_types.h"
 
-#define REVOLUTIONS_S 	0.0f
-#define MAX_TORQUE		2.0f
-
-#define QDD_POS_TOL_REV    0.01f
-#define QDD_VEL_TOL_REV_S  0.05f
-
-typedef struct __QDDJoint{
-
-	moteus_motor_t * motor;
-	FDCAN_HandleTypeDef *hfdcan;
-
-	GPIO_TypeDef* encoder_gpio_type;
-	uint16_t encoder_pin;
-
-	GPIO_TypeDef* hall_gpio_type;
-	uint16_t hall_pin;
-
-	uint8_t gear_ratio;
-	//float offset;
-
-	float target_rev;
-	bool calibrated;
-	bool is_busy;
-}QDDJoint_t;
-
-
-QDDJoint_t* qdd_joint_init(FDCAN_HandleTypeDef *hfdcan, uint32_t motor_id,
-					GPIO_TypeDef* encoder_gpio_type, uint16_t encoder_pin,
-					GPIO_TypeDef* hall_gpio_type, uint16_t hall_pin,
-					uint8_t gear_ratio);
-
-
-void qdd_calibrate(QDDJoint_t* joint);
-
-bool qdd_read_pos(QDDJoint_t* joint, float* res);
-
-bool qdd_send_pos_block(QDDJoint_t* joint,float target_rev);
-
-HAL_StatusTypeDef qdd_send_pos_non_block(QDDJoint_t* joint,float target_rev);
-
-bool qdd_check_joint_busy(QDDJoint_t* joint);
-
-bool qdd_joint_apply_torque(QDDJoint_t* joint, float torque_nm);
-
-bool qdd_check_calibrated(QDDJoint_t* joint);
-
-bool qdd_joint_stop(QDDJoint_t* joint);
-
-void qdd_print_joint_state(QDDJoint_t* joint);
-
-void qdd_joint_destroy(QDDJoint_t* joint);
-
-#endif /* INC_QDD_JOINT_H_ */
+/* Application angles are radians at joint output. moteus positions are output
+ * revolutions; do not apply the QDD internal gearbox ratio a second time. */
+typedef enum { QDD_STOP_UNSET, QDD_STOP_COAST, QDD_STOP_BRAKE,
+               QDD_STOP_HOLD } qdd_stop_policy_t;
+typedef struct {
+    bool confirmed;
+    float motor_rev_per_joint_rev, motor_zero_rev;
+    int8_t direction;
+    float min_rad, max_rad;
+    float max_velocity_rad_s, max_accel_rad_s2, max_torque_nm;
+    float position_tolerance_rad, velocity_tolerance_rad_s, watchdog_s;
+    float feedback_agreement_rad; /* Maximum measured moteus/output disagreement. */
+    uint32_t command_period_ms, feedback_timeout_ms, motion_timeout_ms;
+    uint8_t settle_samples;
+    qdd_stop_policy_t stop_policy;
+} qdd_config_t;
+typedef struct __QDDJoint {
+    moteus_motor_t *motor;
+    FDCAN_HandleTypeDef *hfdcan;
+    GPIO_TypeDef *encoder_gpio_type, *hall_gpio_type;
+    uint16_t encoder_pin, hall_pin;
+    qdd_config_t config;
+    bool allocated, configured, calibrated, is_busy, holding;
+    bool output_valid, seen_feedback, stop_pending, stop_acknowledged;
+    bool controller_position_seen;
+    float target_rad, measured_rad, output_rad, output_velocity_rad_s;
+    uint32_t output_ms, output_sequence, settled_output_sequence;
+    uint32_t last_feedback_ms, last_tx_ms, start_ms, consumed_rx, consumed_invalid_rx;
+    uint32_t stop_started_ms, stop_rx_count;
+    uint8_t settled_samples;
+    motion_result_t fault;
+} QDDJoint_t;
+qdd_config_t qdd_config_unset(void);
+QDDJoint_t *qdd_joint_init(FDCAN_HandleTypeDef *, uint32_t,
+    GPIO_TypeDef *, uint16_t, GPIO_TypeDef *, uint16_t, uint8_t);
+motion_result_t qdd_configure(QDDJoint_t *, const qdd_config_t *);
+/* Only after establishing the physical joint reference with measured data. */
+void qdd_set_reference_valid(QDDJoint_t *, bool);
+void qdd_set_output_feedback(QDDJoint_t *, float radians, uint32_t now_ms, bool valid);
+motion_result_t qdd_preflight(const QDDJoint_t *, float radians, uint32_t now_ms);
+motion_result_t qdd_start(QDDJoint_t *, float radians, uint32_t now_ms);
+void qdd_tick(QDDJoint_t *, uint32_t now_ms);
+motion_result_t qdd_status(const QDDJoint_t *, uint32_t now_ms);
+motion_result_t qdd_stop(QDDJoint_t *, uint32_t now_ms);
+/* Recovery never establishes a reference or resumes motion. */
+motion_result_t qdd_recover(QDDJoint_t *, uint32_t now_ms);
+uint32_t qdd_feedback_age(const QDDJoint_t *, uint32_t now_ms);
+void qdd_joint_destroy(QDDJoint_t *);
+/* Legacy move arguments are joint-output revolutions. No fake calibration. */
+void qdd_calibrate(QDDJoint_t *);
+bool qdd_read_pos(QDDJoint_t *, float *);
+bool qdd_send_pos_block(QDDJoint_t *, float);
+HAL_StatusTypeDef qdd_send_pos_non_block(QDDJoint_t *, float);
+bool qdd_check_joint_busy(QDDJoint_t *);
+bool qdd_joint_apply_torque(QDDJoint_t *, float);
+bool qdd_check_calibrated(QDDJoint_t *);
+bool qdd_joint_stop(QDDJoint_t *);
+void qdd_print_joint_state(QDDJoint_t *);
+#endif

@@ -1,127 +1,65 @@
-/*
- * end_effector.h
- *
- *  Created on: Oct 9, 2026
- *      Author: nithin
- */
-
-/*
- * NOTE: This uses the macros defined in main.h for the direction, step enable, and electromagnet pins
- * If they are not defined and this is being used as a library #define your pins and change it in
- * end_effector_init()!!!!
- */
-
 #ifndef INC_END_EFFECTOR_H_
 #define INC_END_EFFECTOR_H_
-
 #include <stdbool.h>
-#include <stdio.h>
-#include <math.h>
 #include <stdint.h>
-#include <stdlib.h>
-#include "main.h"
-#include "TMC2240.h"
-#include "stm32g4xx_hal_spi.h"
-#include "stm32g4xx_hal_def.h"
-#include "stm32g4xx_hal_gpio.h"
-#include "stm32g4xx.h"
+#include "stm32g4xx_hal.h"
+#include "control_types.h"
+#define EF_DRIVER_POLL_MS 20U
+#define EF_DRIVER_MAX_AGE_MS 40U
 
+/* Physical values have no defaults. valid is an explicit wiring/mechanics signoff. */
+typedef struct {
+    bool valid, homing_valid, tmc_valid, stop_hold_confirmed;
+    float steps_per_mm, min_mm, max_mm;
+    uint32_t timer_tick_hz, pulse_hz, move_timeout_ms;
+    GPIO_PinState positive_dir_level, enable_active_level;
+    float home_mm, home_search_mm;
+    int8_t home_direction;
+    GPIO_PinState hall_active_level;
+    uint32_t home_pulse_hz, home_timeout_ms, hall_debounce_ms;
+    /* Exact reviewed register values, including current, microsteps and chopper. */
+    uint32_t tmc_gconf, tmc_drv_conf, tmc_global_scaler, tmc_ihold_irun, tmc_chopconf;
+} ef_config_t;
 
-//define electromagnet toggling
-#define ELECTRO_MAGNET_ON 	GPIO_PIN_SET
-#define ELECTRO_MAGNET_OFF 	GPIO_PIN_RESET
+typedef enum { EF_IDLE, EF_SETUP, EF_MOVING, EF_HOME_SETUP, EF_HOMING, EF_HOME_DEBOUNCE } ef_phase_t;
+typedef struct __EndEffector {
+    SPI_HandleTypeDef *spi_bus;
+    TIM_HandleTypeDef *htim;
+    uint32_t step_ch;
+    ef_config_t config;
+    bool configured, driver_ready, position_valid, enabled;
+    bool magnet_configured, magnet_on;
+    GPIO_PinState magnet_active_level;
+    /* Estimated from emitted pulses; this is not an independent position measurement. */
+    float absolute_height, pending_height;
+    uint32_t pulses, start_ms, setup_ms, hall_since_ms, last_driver_check_ms;
+    uint32_t driver_status;
+    ef_phase_t phase;
+    motion_result_t result;
+} EndEffector_t;
 
-#define TMC_CS_GPIO_Port 		CS_J2_SETUP_GPIO_Port
-#define TMC_CS_Pin 				CS_J2_SETUP_Pin
-
-
-//Default PARAMETERS for Lead Screw and Stepper Motor
-#define MOTOR_MICROSTEPS        16U
-#define MOTOR_STEPS_PER_REV  	400U
-#define MOTOR_RATED_MA       	650U
-#define LEAD_SCREW_LEAD_MM      8U
-
-
-//TMC Driver Configs
-#define TMC_ID                  0U
-#define TMC_CURRENT_RANGE       0U
-#define TMC_GLOBAL_SCALE       	148U
-#define TMC_RUN_SCALE          	31U
-#define TMC_HOLD_SCALE         	31U
-
-//Directions for spinning motor
-#define CW_DIR 					GPIO_PIN_RESET
-#define CCW_DIR					GPIO_PIN_SET
-
-enum Res_t{
-	BUSY,
-	DONE,
-	ERR,
-};
-
-typedef struct __EndEffector{
-
-	//SPI Communication with TMC2240
-	SPI_HandleTypeDef* spi_bus;
-
-//====================================
-//  I think the TMC2240 library handles this...
-//	GPIO_TypeDef* stepper_cs_gpio_x;
-//	uint16_t stepper_setup_cs;
-//=====================================
-
-	//Toggling the Electromagnet (for picking/dropping peice)
-	GPIO_TypeDef* electromagnet_gpio_x;
-	uint16_t electromagnet_pin;
-
-	//Direction of Stepper Motor Spin (TMC2240)
-	GPIO_TypeDef* dir_gpio_x;
-	uint16_t dir_pin;
-
-	//Enable/Disable Stepping of Motor (TMC2240)
-	GPIO_TypeDef* step_en_gpio_x;
-	uint16_t step_en_pin;
-
-	//HALL Effect pin for Detecting "Zero Height"
-	GPIO_TypeDef* hall_gpio_x;
-	uint16_t hall_pin;
-
-	TIM_HandleTypeDef* htim;
-	uint32_t step_ch;
-
-	float absolute_height;
-}EndEffector_t;
-
-
-//==========================================	INTERFACE BEGIN	=================================//
-
-
-EndEffector_t* end_effector_init(SPI_HandleTypeDef* spi_bus,TIM_HandleTypeDef* tim_ch,uint32_t step_ch);
-
-void calibrate_end_effector(EndEffector_t* ef);
-
-//TODO currently it is relative build absolute height with hall
-bool end_effector_move_z(EndEffector_t* ef,float dist_mm);
-
-bool distance_to_steps(float distance_mm,uint32_t *steps);
-
-bool end_effector_check_busy(EndEffector_t* ef);
-
-bool end_effector_magnetize(EndEffector_t* ef);
-
-bool end_effector_demagnetize(EndEffector_t* ef);
-
-bool end_effector_destroy(EndEffector_t* ef,bool block);
-
-//==========================================	INTERFACE END	=================================//
-
-//==========================================	TESTING BEGIN	=================================//
-
-//@brief test tmc2240 spi by probing device version through ioin register
+EndEffector_t *end_effector_init(SPI_HandleTypeDef *, TIM_HandleTypeDef *, uint32_t);
+motion_result_t end_effector_configure(EndEffector_t *, const ef_config_t *);
+motion_result_t end_effector_probe(EndEffector_t *);
+motion_result_t end_effector_prepare_driver(EndEffector_t *);
+motion_result_t end_effector_preflight(const EndEffector_t *, float absolute_mm);
+motion_result_t end_effector_start_z(EndEffector_t *, float absolute_mm, uint32_t now_ms);
+motion_result_t end_effector_home(EndEffector_t *, uint32_t now_ms);
+motion_result_t end_effector_tick(EndEffector_t *, uint32_t now_ms);
+/* Foreground SPI job, scheduled separately from fast pulse/homing supervision. */
+motion_result_t end_effector_service_driver(EndEffector_t *, uint32_t now_ms);
+/* Stops STEP immediately, retains enable/current and magnet; invalidates Z reference. */
+motion_result_t end_effector_stop(EndEffector_t *, motion_result_t reason);
+motion_result_t end_effector_recover(EndEffector_t *);
+motion_result_t end_effector_configure_magnet(EndEffector_t *, bool confirmed, GPIO_PinState active);
+motion_result_t end_effector_set_magnet(EndEffector_t *, bool on);
+bool ef_distance_to_steps(float distance_mm, float steps_per_mm, uint32_t *steps);
+/* Compatibility wrappers now use absolute Z; no blocking waits or automatic tests. */
+bool end_effector_move_z(EndEffector_t *, float absolute_mm);
+bool end_effector_check_busy(EndEffector_t *);
+bool end_effector_magnetize(EndEffector_t *);
+bool end_effector_demagnetize(EndEffector_t *);
+bool end_effector_destroy(EndEffector_t *, bool block);
+void calibrate_end_effector(EndEffector_t *);
 bool tmc2240_test_spi(SPI_HandleTypeDef spi_bus);
-
-//@brief probe step pin with oscope and check waveform should show 50% duty cycle at 1kHz
-void ef_pwm_waveform_test(EndEffector_t* ef);
-
-//==========================================	 TESTING END	=================================//
-#endif /* INC_END_EFFECTOR_H_ */
+#endif

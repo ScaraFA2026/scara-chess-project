@@ -1,0 +1,184 @@
+#include <assert.h>
+#include <math.h>
+#include <stdio.h>
+#include <string.h>
+#include "end_effector.h"
+#include "as5048a.h"
+#include "tmc2240_port.h"
+#include "main.h"
+#include "TMC2240.h"
+TIM_TypeDef test_tim1;
+RCC_TypeDef test_rcc;
+GPIO_TypeDef test_gpio;
+static uint32_t tick_ms, writes, starts, spi_frames;
+static int spi_failure;
+static uint32_t registers[128];
+static uint8_t pending_tmc;
+static uint16_t pending_as, as_angle=8192, as_diag=0x100;
+static bool corrupt_as;
+uint32_t HAL_RCC_GetPCLK2Freq(void) {return 170000000;}
+uint32_t HAL_GetTick(void) {return tick_ms;}
+void HAL_GPIO_WritePin(GPIO_TypeDef *p,uint16_t n,GPIO_PinState s) {writes++; if(s) p->odr|=n;else p->odr&=~n;}
+void HAL_GPIO_Init(GPIO_TypeDef *p,GPIO_InitTypeDef *g) {(void)p;(void)g;}
+GPIO_PinState HAL_GPIO_ReadPin(GPIO_TypeDef *p,uint16_t n) {return p->idr&n?GPIO_PIN_SET:GPIO_PIN_RESET;}
+int HAL_SPI_GetState(SPI_HandleTypeDef *s) {(void)s;return HAL_SPI_STATE_READY;}
+static uint16_t parity_word(uint16_t n) {return as5048a_even_parity(n)?n:n|0x8000;}
+HAL_StatusTypeDef HAL_SPI_TransmitReceive(SPI_HandleTypeDef *s,uint8_t *tx,uint8_t *rx,uint16_t n,uint32_t timeout) {
+    assert(timeout == 1); spi_frames++;
+    if (spi_failure) return HAL_TIMEOUT;
+    if (s->Init.DataSize==SPI_DATASIZE_8BIT) {
+        assert(n==5); uint32_t value=registers[pending_tmc];
+        uint8_t r=tx[0]&0x7f;
+        if(tx[0]&0x80) {
+            uint32_t v=((uint32_t)tx[1]<<24)|((uint32_t)tx[2]<<16)|((uint32_t)tx[3]<<8)|tx[4];
+            if(r==TMC2240_GSTAT) registers[r]&=~v; else registers[r]=v;
+        }
+        pending_tmc=r;
+        rx[0]=0;rx[1]=value>>24;rx[2]=value>>16;rx[3]=value>>8;rx[4]=value;
+    } else {
+        assert(n==1);
+        uint16_t out=pending_as==0x3fff?as_angle:pending_as==0x3ffd?as_diag:0;
+        out=parity_word(out); if(corrupt_as) out^=0x8000;
+        pending_as=(*(uint16_t *)tx)&0x3fff;
+        *(uint16_t *)rx=out;
+    }
+    return HAL_OK;
+}
+HAL_StatusTypeDef HAL_TIM_PWM_Stop(TIM_HandleTypeDef *h,uint32_t c) {(void)c;h->Instance->CR1&=~TIM_CR1_CEN;h->Instance->BDTR&=~TIM_BDTR_MOE;return HAL_OK;}
+HAL_StatusTypeDef HAL_TIM_PWM_Start(TIM_HandleTypeDef *h,uint32_t c) {(void)c;starts++;h->Instance->CR1|=TIM_CR1_CEN;h->Instance->BDTR|=TIM_BDTR_MOE;return HAL_OK;}
+HAL_StatusTypeDef HAL_TIM_GenerateEvent(TIM_HandleTypeDef *h,uint32_t e) {(void)e;h->Instance->SR|=TIM_FLAG_UPDATE;return HAL_OK;}
+static void advance(EndEffector_t *ef,uint32_t now) {
+    tick_ms=now;uint32_t frames=spi_frames;
+    (void)end_effector_tick(ef,now);
+    assert(spi_frames==frames); /* Fast pulse/homing tick must never perform bus I/O. */
+}
+static void finish_burst(void) {test_tim1.CR1&=~TIM_CR1_CEN;test_tim1.SR|=TIM_FLAG_UPDATE;}
+int main(void) {
+    SPI_HandleTypeDef spi3={.Init={8,1,1,0}},spi2={.Init={16,0,1,0}};
+    TIM_HandleTypeDef tim={.Instance=TIM1,.Init={.Prescaler=169}};
+    uint32_t count=99;
+    assert(!ef_distance_to_steps(NAN,800,&count));
+    assert(!ef_distance_to_steps(INFINITY,800,&count));
+    assert(!ef_distance_to_steps(1,0,&count));
+    assert(!ef_distance_to_steps(1,NAN,&count));
+    assert(ef_distance_to_steps(0,800,&count)&&count==0);
+    assert(ef_distance_to_steps(-1,800,&count)&&count==800);
+    assert(ef_distance_to_steps(65536,1,&count)&&count==65536);
+    assert(!ef_distance_to_steps(65537,1,&count));
+    assert(ef_distance_to_steps(.49f,1,&count)&&count==0);
+    assert(ef_distance_to_steps(.5f,1,&count)&&count==1);
+    EndEffector_t *ef=end_effector_init(&spi3,&tim,TIM_CHANNEL_1);
+    assert(ef&&writes==0&&spi_frames==0&&starts==0&&!ef->position_valid&&isnan(ef->absolute_height));
+    assert(!end_effector_init(&spi3,&tim,TIM_CHANNEL_1));
+    assert(end_effector_preflight(ef,1)==MOTION_NOT_CONFIGURED);
+    assert(end_effector_set_magnet(ef,true)==MOTION_NOT_CONFIGURED&&writes==0);
+    ef_config_t c={0};
+    assert(end_effector_configure(ef,&c)==MOTION_NOT_CONFIGURED);
+    /* Synthetic fixture values, not project hardware configuration. */
+    c=(ef_config_t){.valid=true,.homing_valid=true,.tmc_valid=true,.stop_hold_confirmed=true,
+        .steps_per_mm=800,.min_mm=0,.max_mm=80,.timer_tick_hz=1000000,.pulse_hz=1000,.move_timeout_ms=100000,
+        .positive_dir_level=GPIO_PIN_SET,.enable_active_level=GPIO_PIN_RESET,.home_mm=0,.home_search_mm=50,
+        .home_direction=-1,.hall_active_level=GPIO_PIN_SET,.home_pulse_hz=500,.home_timeout_ms=100000,
+        .hall_debounce_ms=5,.tmc_global_scaler=148,.tmc_ihold_irun=0x1f1f,.tmc_chopconf=0x04000005};
+    assert(end_effector_configure(ef,&c)==MOTION_OK);
+    assert(test_gpio.odr&STEP_J2_EN_Pin);
+    assert(!ef->enabled&&!ef->position_valid);
+    registers[TMC2240_IOIN]=0x40000000;
+    assert(end_effector_prepare_driver(ef)==MOTION_OK&&!ef->enabled);
+    assert(end_effector_preflight(ef,1)==MOTION_UNHOMED);
+    test_gpio.idr=J2_HALL_Pin;
+    assert(end_effector_home(ef,0)==MOTION_DEVICE_FAULT&&starts==0);
+    test_gpio.idr=0;
+    assert(end_effector_home(ef,0)==MOTION_OK);
+    assert(!(test_gpio.odr&DIR_J2_Pin));
+    advance(ef,1);assert(starts==1&&test_tim1.RCR==39999&&ef->phase==EF_HOMING);
+    test_gpio.idr=J2_HALL_Pin;advance(ef,2);
+    assert(!(test_tim1.CR1&TIM_CR1_CEN)&&!ef->position_valid);
+    advance(ef,7);assert(ef->position_valid&&ef->absolute_height==0&&ef->result==MOTION_OK);
+    uint32_t prev_starts=starts;
+    assert(end_effector_start_z(ef,0,8)==MOTION_OK&&starts==prev_starts);
+    assert(end_effector_start_z(ef,0.0001f,8)==MOTION_OK&&starts==prev_starts&&ef->absolute_height==0);
+    assert(end_effector_preflight(ef,NAN)==MOTION_INVALID);
+    assert(end_effector_preflight(ef,-1)==MOTION_INVALID);
+    assert(end_effector_preflight(ef,81)==MOTION_INVALID);
+    assert(end_effector_start_z(ef,1,8)==MOTION_OK);
+    assert(end_effector_start_z(ef,2,8)==MOTION_BUSY);
+    advance(ef,9);assert(test_tim1.RCR==799&&test_gpio.odr&DIR_J2_Pin);
+    finish_burst();advance(ef,10);assert(ef->absolute_height==1&&ef->result==MOTION_OK);
+    assert(end_effector_start_z(ef,0,11)==MOTION_OK);
+    advance(ef,12);assert(!(test_gpio.odr&DIR_J2_Pin));
+    finish_burst();advance(ef,13);assert(ef->absolute_height==0);
+    /* Exercise the actual TIM1 register path at both RCR boundaries. */
+    EndEffector_t boundary=*ef;
+    boundary.config.steps_per_mm=1024;boundary.config.max_mm=64;
+    assert(end_effector_start_z(&boundary,64,14)==MOTION_OK);
+    advance(&boundary,15);assert(test_tim1.RCR==65535);
+    finish_burst();advance(&boundary,16);assert(boundary.absolute_height==64);
+    boundary.absolute_height=0;
+    assert(end_effector_start_z(&boundary,1.0f/1024,17)==MOTION_OK);
+    advance(&boundary,18);assert(test_tim1.RCR==0);
+    finish_burst();advance(&boundary,19);assert(boundary.absolute_height==1.0f/1024);
+    assert(end_effector_configure_magnet(ef,true,GPIO_PIN_SET)==MOTION_OK);
+    assert(end_effector_set_magnet(ef,true)==MOTION_OK);
+    assert(end_effector_stop(ef,MOTION_TIMEOUT)==MOTION_TIMEOUT);
+    assert(ef->magnet_on&&ef->enabled&&!ef->position_valid&&(test_gpio.odr&ELECTRO_MAGNET_TOGGLE_Pin));
+    assert(end_effector_recover(ef)==MOTION_OK&&ef->result==MOTION_UNHOMED);
+    test_gpio.idr=0;assert(end_effector_home(ef,20)==MOTION_OK);advance(ef,21);
+    test_gpio.idr=J2_HALL_Pin;advance(ef,22);test_gpio.idr=0;advance(ef,23);
+    assert(ef->result==MOTION_DEVICE_FAULT&&!ef->position_valid);
+    assert(end_effector_recover(ef)==MOTION_OK);
+    assert(end_effector_home(ef,30)==MOTION_OK);advance(ef,31);finish_burst();advance(ef,32);
+    assert(ef->result==MOTION_TIMEOUT&&!ef->position_valid);
+    assert(end_effector_recover(ef)==MOTION_OK);
+    assert(end_effector_home(ef,40)==MOTION_OK);advance(ef,41);spi_failure=1;advance(ef,61);
+    assert(end_effector_service_driver(ef,61)==MOTION_COMM);
+    assert(ef->result==MOTION_COMM&&!ef->position_valid&&!(test_tim1.CR1&TIM_CR1_CEN));spi_failure=0;
+    assert(end_effector_recover(ef)==MOTION_OK);
+    assert(end_effector_service_driver(ef,UINT32_MAX-10)==MOTION_UNHOMED);
+    assert(end_effector_home(ef,UINT32_MAX-10)==MOTION_OK);advance(ef,UINT32_MAX-9);
+    advance(ef,100000);assert(ef->result==MOTION_TIMEOUT);
+    boundary=*ef;boundary.result=MOTION_OK;boundary.position_valid=true;boundary.absolute_height=0;
+    boundary.last_driver_check_ms=100000;prev_starts=starts;
+    uint32_t previous_frames=spi_frames;
+    assert(end_effector_start_z(&boundary,1,100041)==MOTION_STALE&&starts==prev_starts&&!boundary.position_valid);
+    assert(spi_frames==previous_frames); /* Command acceptance never adds a SPI job. */
+    boundary=*ef;boundary.result=MOTION_OK;boundary.position_valid=true;boundary.absolute_height=0;
+    boundary.last_driver_check_ms=100000;boundary.enabled=true;
+    advance(&boundary,100041);assert(boundary.result==MOTION_STALE&&!boundary.position_valid);
+    boundary.result=MOTION_UNHOMED;boundary.enabled=false;boundary.driver_ready=true;
+    assert(end_effector_service_driver(&boundary,100042)==MOTION_UNHOMED);
+    assert(boundary.last_driver_check_ms==100042); /* Prepared, disabled devices are still serviced. */
+    registers[TMC2240_IOIN]=0;
+    assert(end_effector_service_driver(&boundary,100062)==MOTION_DEVICE_FAULT&&!boundary.driver_ready);
+    assert(end_effector_start_z(&boundary,1,100063)==MOTION_NOT_CONFIGURED&&starts==prev_starts);
+    registers[TMC2240_IOIN]=0x40000000;
+
+    for(unsigned i=0;i<65536;i++) {
+        unsigned bits=0; for(unsigned j=0;j<16;j++) bits+=(i>>j)&1;
+        assert(as5048a_even_parity((uint16_t)i)==!(bits&1));
+    }
+    assert(as5048a_read_command(0x3fff)==0xffff);
+    uint16_t data;assert(as5048a_decode(0x8000,&data)==MOTION_COMM);
+    assert(as5048a_decode(0xc000,&data)==MOTION_DEVICE_FAULT);
+    as5048a_t sensor;as5048a_init(&sensor,&spi2,&test_gpio,32);
+    assert(as5048a_sample(&sensor,100)==MOTION_OK&&sensor.valid&&sensor.raw==8192&&!sensor.mapped_valid);
+    as5048a_calibration_t cal={.valid=true,.zero_raw=8192,.direction=1,.zero_joint_rev=0,.min_joint_rev=-.25f,.max_joint_rev=.25f};
+    assert(as5048a_configure(&sensor,&cal)==MOTION_OK);
+    assert(as5048a_sample(&sensor,101)==MOTION_OK&&sensor.mapped_valid&&sensor.joint_rev==0);
+    float rev;assert(as5048a_map(&cal,12288,&rev)==MOTION_OK&&rev==.25f);
+    assert(as5048a_map(&cal,0,&rev)==MOTION_INVALID&&isnan(rev));
+    cal.zero_raw=0;assert(as5048a_map(&cal,16383,&rev)==MOTION_OK&&rev<0&&rev>-.001f);
+    cal.lut_count=3;cal.lut_raw[0]=0;cal.lut_raw[1]=8192;cal.lut_raw[2]=16384;
+    cal.lut_correction_rev[1]=.001f;
+    assert(as5048a_map(&cal,4096,&rev)==MOTION_INVALID);
+    cal.max_joint_rev=.3f;assert(as5048a_map(&cal,4096,&rev)==MOTION_OK&&fabsf(rev-.2505f)<.00001f);
+    cal.lut_raw[1]=0;assert(as5048a_map(&cal,4096,&rev)==MOTION_NOT_CONFIGURED);
+    corrupt_as=true;assert(as5048a_sample(&sensor,102)==MOTION_COMM&&!sensor.valid&&sensor.sample_ms==101);corrupt_as=false;
+    as_diag=0;assert(as5048a_sample(&sensor,103)==MOTION_DEVICE_FAULT&&!sensor.valid);
+    as_diag=0x300;assert(as5048a_sample(&sensor,104)==MOTION_DEVICE_FAULT);
+    as_diag=0x100;as_angle=0x4000;assert(as5048a_sample(&sensor,105)==MOTION_DEVICE_FAULT);
+    spi_failure=1;assert(as5048a_sample(&sensor,106)==MOTION_COMM);spi_failure=0;
+    as_angle=100;assert(as5048a_sample(&sensor,107)==MOTION_OK&&sensor.valid);
+    spi2.Init.CLKPolarity=1;assert(as5048a_sample(&sensor,108)==MOTION_NOT_CONFIGURED);
+    puts("Z/TMC/AS5048A tests passed (synthetic HAL only; no hardware verification)");
+}

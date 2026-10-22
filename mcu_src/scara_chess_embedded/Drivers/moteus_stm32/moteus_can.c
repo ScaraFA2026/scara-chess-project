@@ -30,49 +30,9 @@ HAL_StatusTypeDef moteus_can_init(FDCAN_HandleTypeDef* hfdcan)
         return HAL_ERROR;
     }
 
-    HAL_StatusTypeDef status;
-
-    /* Configure filter to accept Moteus responses (extended IDs) */
-    /* We accept all extended IDs and filter in software */
-    FDCAN_FilterTypeDef filter;
-    filter.IdType = FDCAN_EXTENDED_ID;
-    filter.FilterIndex = 0;
-    filter.FilterType = FDCAN_FILTER_MASK;
-    filter.FilterConfig = FDCAN_FILTER_TO_RXFIFO0;
-    filter.FilterID1 = 0x00000000;  /* Match pattern */
-    filter.FilterID2 = 0x00000000;  /* Mask: accept all extended IDs */
-
-    status = HAL_FDCAN_ConfigFilter(hfdcan, &filter);
-    if (status != HAL_OK) {
-        return status;
-    }
-
-    /* Configure global filter to accept all non-matching frames.
-     * Moteus responses may come as standard IDs even though Moteus uses
-     * extended IDs (the hardware reports small IDs like 0x100 as standard).
-     * Accept both standard and extended into FIFO0 for software filtering. */
-    status = HAL_FDCAN_ConfigGlobalFilter(hfdcan,
-                                          FDCAN_ACCEPT_IN_RX_FIFO0,  /* NonMatchingStd */
-                                          FDCAN_ACCEPT_IN_RX_FIFO0,  /* NonMatchingExt */
-                                          FDCAN_REJECT_REMOTE,       /* RejectRemoteStd */
-                                          FDCAN_REJECT_REMOTE);      /* RejectRemoteExt */
-    if (status != HAL_OK) {
-        return status;
-    }
-
-    /* Start FDCAN */
-    status = HAL_FDCAN_Start(hfdcan);
-    if (status != HAL_OK) {
-        return status;
-    }
-
-    /* Enable RX interrupt notification */
-    status = HAL_FDCAN_ActivateNotification(hfdcan, FDCAN_IT_RX_FIFO0_NEW_MESSAGE, 0);
-    if (status != HAL_OK) {
-        return status;
-    }
-
-    return status;
+    /* Shared bus filters, startup and RX ownership belong to the board layer.
+     * Driver registration must not reconfigure a live application CAN bus. */
+    return HAL_ERROR;
 }
 
 /* ============================================================================
@@ -116,7 +76,7 @@ static uint8_t get_data_length(uint32_t dlc)
 HAL_StatusTypeDef moteus_can_transmit(FDCAN_HandleTypeDef* hfdcan,
                                        const moteus_can_frame_t* frame)
 {
-    if (hfdcan == NULL || frame == NULL) {
+    if (hfdcan == NULL || frame == NULL || frame->len > 64) {
         return HAL_ERROR;
     }
 
@@ -133,7 +93,7 @@ HAL_StatusTypeDef moteus_can_transmit(FDCAN_HandleTypeDef* hfdcan,
 
     /* Pad data to DLC length */
     uint8_t tx_data[64];
-    memset(tx_data, 0, sizeof(tx_data));
+    memset(tx_data, MOTEUS_OP_NOP, sizeof(tx_data));
     memcpy(tx_data, frame->data, frame->len);
 
     return HAL_FDCAN_AddMessageToTxFifoQ(hfdcan, &tx_header, tx_data);
@@ -196,7 +156,8 @@ void moteus_fdcan_rx_callback(FDCAN_HandleTypeDef* hfdcan)
     uint8_t rx_data[64];
 
     /* Get all available messages */
-    while (HAL_FDCAN_GetRxFifoFillLevel(hfdcan, FDCAN_RX_FIFO0) > 0) {
+    for (unsigned budget = 0; budget < 3 &&
+         HAL_FDCAN_GetRxFifoFillLevel(hfdcan, FDCAN_RX_FIFO0) > 0; ++budget) {
         if (HAL_FDCAN_GetRxMessage(hfdcan, FDCAN_RX_FIFO0, &rx_header, rx_data) == HAL_OK) {
             /* Process the frame */
             uint8_t len = get_data_length(rx_header.DataLength);

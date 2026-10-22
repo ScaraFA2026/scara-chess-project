@@ -1,0 +1,12 @@
+**/Debug/
+**/Release/
+**/build/
+__pycache__/
+*.pyc
+*.o
+*.elf
+*.hex
+*.map
+*.d
+*.su
+*.cyclo

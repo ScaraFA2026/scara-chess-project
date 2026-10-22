@@ -18,6 +18,8 @@ extern "C" {
 #define OLED_WIDTH 256U
 #define OLED_HEIGHT 64U
 #define OLED_BUFFER_SIZE 2048U
+/* Software scheduling budget; validate on hardware before tuning. */
+#define OLED_ROW_BUDGET_MS 5U
 typedef enum { OLED_1 = 0, OLED_2, OLED_3 } OledId;
 typedef enum { OLED_OK = 0, OLED_INVALID_ARGUMENT, OLED_NOT_READY,
                OLED_SPI_ERROR, OLED_SPI_BUSY, OLED_SPI_TIMEOUT } OledStatus;
@@ -37,18 +39,26 @@ typedef struct {
     struct OledBank *bank;
     OledId id;
     HAL_StatusTypeDef last_hal_status;
+    uint32_t transfer_started_ms;
+    uint32_t transfer_budget_ms;   /* zero outside a bounded row refresh */
 } OledDisplay;
 
 typedef struct OledBank {
     OledConfig config;
     OledDisplay displays[OLED_COUNT];
     bool ready;
+    uint8_t selected_mask;
 } OledBank;
 /* Keep OledBank static/global. Never copy/move it after initialization.
  * All calls are blocking, main-loop/task context only, and externally serialized.
- * init resets ALL three displays and clears all framebuffers. Retry init on error.
+ * The shared reset resets all attached displays; init_mask only selects requested CS lines. Retry init on error.
  */
 OledStatus oled_init(OledBank *bank, const OledConfig *config);
+OledStatus oled_init_mask(OledBank *bank, const OledConfig *config, uint8_t mask);
+/* One 8-pixel tile row per call; main-loop shared-bus ownership.
+ * No new SPI call starts once OLED_ROW_BUDGET_MS has elapsed. The in-flight
+ * HAL call may add its timeout plus tick/CPU/interrupt overhead. */
+OledStatus oled_refresh_row(OledBank *bank, OledId id, uint8_t row);
 OledStatus oled_clear(OledBank *bank, OledId id);
 /* x,y is the top-left text reference; text is UTF-8. Default font: 6x12_tf. */
 OledStatus oled_text(OledBank *bank, OledId id, uint16_t x, uint16_t y, const char *text);

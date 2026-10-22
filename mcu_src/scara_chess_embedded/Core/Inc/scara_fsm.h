@@ -1,51 +1,46 @@
-/*
- * ece445_breadboard_demo.h
- *
- *  Created on: Oct 11, 2026
- *      Author: nithin
- */
-
-#ifndef INC_SCARA_FSM_H_
-#define INC_SCARA_FSM_H_
-
-#include "scara.h"
-#include "stm32g4xx_hal_fdcan.h"
-#include "oled.h"
-#include "string.h"
-//CAN IDs
-#define START_CALIB_ID			3
-#define CALIB_FINISH_ID 		4
-#define JOINT_POS_CMD   		5
-#define JOINT_MOVES_FINISHED	6
-#define IN_BAD_STATE			7
-//OLED
-#define APP_OLED 				OLED_1
-#define CALIB_PENDING 			0
-#define JOINT_DONE_PENDING		1
-#define NO_PENDING 				0xFF
-
-typedef enum state{
-	WAIT,
-	CALIBRATION,
-	READY,
-	PICK,
-	PLACE,
-	RETURN_HOME,
-	BAD_STATE
-}State_t;
-
-
-
-bool FDCAN_PollRx();
-HAL_StatusTypeDef CAN_SendRTR(uint32_t can_id);
-
-float convert_to_float(uint8_t* data);
-
-void OLED_ShowPosition(const char* title,float j0_angle,float j1_angle,float ef_dist_mm);
-void OLED_ShowStatus(const char* status);
-void OLED_Init(void);
-
-void run_fsm();
-
-
-#endif /* INC_SCARA_FSM_H_ */
+#ifndef SCARA_FSM_H
+#define SCARA_FSM_H
+#include "control_types.h"
+typedef enum {
+    SEQ_IDLE,
+    SEQ_INITIAL_LIFT,
+    SEQ_APPROACH,
+    SEQ_PICK_DESCENT,
+    SEQ_PICK_DWELL,
+    SEQ_CLEARANCE_LIFT,
+    SEQ_TRANSPORT,
+    SEQ_PLACE_DESCENT,
+    SEQ_RELEASE_DWELL,
+    SEQ_RETREAT,
+    SEQ_COMPLETE,
+    SEQ_FAULT
+} sequence_stage_t;
+typedef struct {
+    bool confirmed;
+    float clearance_mm; /* Absolute magnet-face Z, positive upward. */
+    uint32_t pickup_dwell_ms, release_dwell_ms, timeout_ms;
+} sequence_config_t;
+typedef struct {
+    motion_result_t (*preflight)(void *, const float targets[6], float clearance);
+    motion_result_t (*move_z)(void *, float);
+    motion_result_t (*move_xy)(void *, float, float);
+    motion_result_t (*status)(void *);
+    bool (*clearance)(void *, float);
+    motion_result_t (*magnet)(void *, bool);
+    void (*stop)(void *, motion_result_t);
+} sequence_ops_t;
+typedef struct {
+    sequence_config_t config;
+    sequence_ops_t ops;
+    void *user;
+    float target[6];
+    sequence_stage_t stage;
+    motion_result_t result;
+    uint32_t started_ms, stage_ms;
+} scara_sequence_t;
+void sequence_init(scara_sequence_t *, const sequence_config_t *, const sequence_ops_t *, void *);
+motion_result_t sequence_start(scara_sequence_t *, const float target[6], uint32_t now);
+motion_result_t sequence_tick(scara_sequence_t *, uint32_t now);
+void sequence_abort(scara_sequence_t *, motion_result_t);
+bool sequence_active(const scara_sequence_t *);
+#endif

@@ -21,7 +21,7 @@
 
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
-#include "scara_fsm.h"
+#include "app_runtime.h"
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -75,102 +75,6 @@ static void MX_TIM3_Init(void);
 
 /* Private user code ---------------------------------------------------------*/
 /* USER CODE BEGIN 0 */
-/* Poll RX FIFO1 once. Returns true and fills id/data/len if a frame was read. */
-bool FDCAN_PollFifo1(uint32_t* id, uint8_t* data, uint32_t* len)
-{
-    static const uint8_t len_table[16] =
-        {0, 1, 2, 3, 4, 5, 6, 7, 8, 12, 16, 20, 24, 32, 48, 64};
-    static uint32_t last_idle_print = 0;
-
-    /* Warn if FIFO1 overflowed (frames dropped because we polled too slowly) */
-    if (__HAL_FDCAN_GET_FLAG(&hfdcan1, FDCAN_FLAG_RX_FIFO1_MESSAGE_LOST)) {
-        __HAL_FDCAN_CLEAR_FLAG(&hfdcan1, FDCAN_FLAG_RX_FIFO1_MESSAGE_LOST);
-        printf("[FIFO1] WARNING: message lost (FIFO1 overflowed)\r\n");
-    }
-
-    uint32_t fill = HAL_FDCAN_GetRxFifoFillLevel(&hfdcan1, FDCAN_RX_FIFO1);
-
-    if (fill == 0U) {
-        /* Rate-limited idle status so you know the poll is running */
-        if (HAL_GetTick() - last_idle_print >= 1000U) {
-            last_idle_print = HAL_GetTick();
-
-            FDCAN_ErrorCountersTypeDef ec;
-            FDCAN_ProtocolStatusTypeDef ps;
-            HAL_FDCAN_GetErrorCounters(&hfdcan1, &ec);
-            HAL_FDCAN_GetProtocolStatus(&hfdcan1, &ps);
-
-            printf("[FIFO1] empty | FIFO0=%lu RxErr=%lu TxErr=%lu "
-                   "LEC=%lu DLEC=%lu BusOff=%lu ErrPassive=%lu\r\n",
-                   HAL_FDCAN_GetRxFifoFillLevel(&hfdcan1, FDCAN_RX_FIFO0),
-                   ec.RxErrorCnt, ec.TxErrorCnt,
-                   ps.LastErrorCode, ps.DataLastErrorCode,
-                   ps.BusOff, ps.ErrorPassive);
-        }
-        return false;
-    }
-
-    printf("[FIFO1] %lu frame(s) waiting\r\n", fill);
-
-    FDCAN_RxHeaderTypeDef hdr;
-    if (HAL_FDCAN_GetRxMessage(&hfdcan1, FDCAN_RX_FIFO1, &hdr, data) != HAL_OK) {
-        printf("[FIFO1] ERROR: GetRxMessage failed, HAL err=0x%08lX\r\n",
-               HAL_FDCAN_GetError(&hfdcan1));
-        return false;
-    }
-
-    *id  = hdr.Identifier;
-    *len = len_table[hdr.DataLength & 0xFU];
-
-    printf("[FIFO1] RX ID=0x%03lX (%lu) %s %s %s ESI=%s filter=%lu LEN=%lu\r\n",
-           hdr.Identifier, hdr.Identifier,
-           (hdr.IdType == FDCAN_STANDARD_ID) ? "STD" : "EXT",
-           (hdr.FDFormat == FDCAN_FD_CAN) ? "FD" : "CLASSIC",
-           (hdr.BitRateSwitch == FDCAN_BRS_ON) ? "BRS" : "noBRS",
-           (hdr.ErrorStateIndicator == FDCAN_ESI_PASSIVE) ? "passive" : "active",
-           hdr.FilterIndex,
-           *len);
-
-    printf("[FIFO1] DATA:");
-    for (uint32_t i = 0; i < *len; i++) {
-        printf(" %02X", data[i]);
-    }
-    printf("\r\n");
-
-    return true;
-}
-
-bool FDCAN_TestTx(void)
-{
-    FDCAN_TxHeaderTypeDef txHeader = {0};
-    static uint8_t txData[8] = {0xDE, 0xAD, 0xBE, 0xEF, 0x01, 0x02, 0x03, 0x04};
-
-    txHeader.Identifier          = START_CALIB_ID;
-    txHeader.IdType              = FDCAN_STANDARD_ID;
-    txHeader.TxFrameType         = FDCAN_DATA_FRAME;
-    txHeader.DataLength          = FDCAN_DLC_BYTES_8;
-    txHeader.ErrorStateIndicator = FDCAN_ESI_ACTIVE;
-    txHeader.BitRateSwitch       = FDCAN_BRS_ON;
-    txHeader.FDFormat            = FDCAN_FD_CAN;
-    txHeader.TxEventFifoControl  = FDCAN_NO_TX_EVENTS;
-    txHeader.MessageMarker       = 0;
-
-    if (HAL_FDCAN_GetTxFifoFreeLevel(&hfdcan1) == 0)
-    {
-        printf("TX FIFO full\r\n");
-        return false;
-    }
-
-    if (HAL_FDCAN_AddMessageToTxFifoQ(&hfdcan1, &txHeader, txData) != HAL_OK)
-    {
-        printf("TX failed, err=0x%08lX\r\n", HAL_FDCAN_GetError(&hfdcan1));
-        return false;
-    }
-
-    printf("TX queued, ID: %lu\r\n", txHeader.Identifier);
-    return true;
-}
-
 /* USER CODE END 0 */
 
 /**
@@ -211,37 +115,6 @@ int main(void)
   MX_TIM2_Init();
   MX_TIM3_Init();
   /* USER CODE BEGIN 2 */
-  OLED_Init();
-
-  if (HAL_FDCAN_ConfigGlobalFilter(&hfdcan1,
-		  FDCAN_ACCEPT_IN_RX_FIFO0,   // non-matching standard IDs
-		  FDCAN_ACCEPT_IN_RX_FIFO0,   // non-matching extended IDs
-		  FDCAN_REJECT_REMOTE,
-		  FDCAN_REJECT_REMOTE) != HAL_OK)
-  {
-	  Error_Handler();
-  }
-
-  FDCAN_FilterTypeDef app_filter = {0};
-  app_filter.IdType       = FDCAN_STANDARD_ID;
-  app_filter.FilterIndex  = 0;
-  app_filter.FilterType   = FDCAN_FILTER_RANGE;
-  app_filter.FilterConfig = FDCAN_FILTER_TO_RXFIFO1;
-  app_filter.FilterID1    = START_CALIB_ID;
-  app_filter.FilterID2    = IN_BAD_STATE;
-  if (HAL_FDCAN_ConfigFilter(&hfdcan1, &app_filter) != HAL_OK)
-  {
-	  Error_Handler();
-  }
-  if (HAL_FDCAN_ConfigRxFifoOverwrite(&hfdcan1, FDCAN_RX_FIFO1,
-                                      FDCAN_RX_FIFO_OVERWRITE) != HAL_OK)
-  {
-      Error_Handler();
-  }
-
-  HAL_FDCAN_ConfigTxDelayCompensation(&hfdcan1, 22, 0);
-  HAL_FDCAN_EnableTxDelayCompensation(&hfdcan1);
-
   /* USER CODE END 2 */
 
   /* Initialize led */
@@ -263,30 +136,12 @@ int main(void)
 
   /* Infinite loop */
   /* USER CODE BEGIN WHILE */
-	  HAL_GPIO_WritePin(GPIOC, CS_J0_ENCODER_Pin | CS_J1_ENCODER_Pin |
-							   CS_J2_SETUP_Pin   | CS_SCREEN1_Pin, GPIO_PIN_SET);
-	  HAL_GPIO_WritePin(GPIOA, CS_SCREEN2_Pin | CS_SCREEN3_Pin, GPIO_PIN_SET);
-
-	  /* Keep the TMC2240 output stage disabled (EN is active low) until configured */
-	  HAL_GPIO_WritePin(STEP_EN_GPIO_Port, STEP_EN_Pin, GPIO_PIN_SET);
-
-
-	if (moteus_can_init(&hfdcan1) != HAL_OK)
-	{
-		printf("FAILED TO START MOTEUS\n");
-		Error_Handler();
-	}
-
-	printf("starting fsm!\n");
-	while(1)
-	  {
-		run_fsm();
-		HAL_Delay(20);
+  app_init();
+  while (1) {
+    app_tick();
     /* USER CODE END WHILE */
-
     /* USER CODE BEGIN 3 */
-	  }
-
+  }
   /* USER CODE END 3 */
 }
 
@@ -367,7 +222,7 @@ static void MX_FDCAN1_Init(void)
   hfdcan1.Init.DataTimeSeg1 = 22;
   hfdcan1.Init.DataTimeSeg2 = 11;
   hfdcan1.Init.StdFiltersNbr = 1;
-  hfdcan1.Init.ExtFiltersNbr = 0;
+  hfdcan1.Init.ExtFiltersNbr = 1;
   hfdcan1.Init.TxFifoQueueMode = FDCAN_TX_FIFO_OPERATION;
   if (HAL_FDCAN_Init(&hfdcan1) != HAL_OK)
   {
@@ -650,18 +505,18 @@ static void MX_TIM4_Init(void)
   htim4.Instance = TIM4;
   htim4.Init.Prescaler = 0;
   htim4.Init.CounterMode = TIM_COUNTERMODE_UP;
-  htim4.Init.Period = 99;
+  htim4.Init.Period = 65535;
   htim4.Init.ClockDivision = TIM_CLOCKDIVISION_DIV1;
   htim4.Init.AutoReloadPreload = TIM_AUTORELOAD_PRELOAD_DISABLE;
-  sConfig.EncoderMode = TIM_ENCODERMODE_TI1;
+  sConfig.EncoderMode = TIM_ENCODERMODE_TI12;
   sConfig.IC1Polarity = TIM_ICPOLARITY_RISING;
   sConfig.IC1Selection = TIM_ICSELECTION_DIRECTTI;
   sConfig.IC1Prescaler = TIM_ICPSC_DIV1;
-  sConfig.IC1Filter = 0;
+  sConfig.IC1Filter = 8;
   sConfig.IC2Polarity = TIM_ICPOLARITY_RISING;
   sConfig.IC2Selection = TIM_ICSELECTION_DIRECTTI;
   sConfig.IC2Prescaler = TIM_ICPSC_DIV1;
-  sConfig.IC2Filter = 0;
+  sConfig.IC2Filter = 8;
   if (HAL_TIM_Encoder_Init(&htim4, &sConfig) != HAL_OK)
   {
     Error_Handler();
@@ -713,59 +568,29 @@ static void MX_GPIO_Init(void)
   __HAL_RCC_GPIOA_CLK_ENABLE();
   __HAL_RCC_GPIOB_CLK_ENABLE();
 
-  /*Configure GPIO pin Output Level */
-  HAL_GPIO_WritePin(GPIOA, J0_HALL_Pin|STEP_J2_EN_Pin|CS_SCREEN2_Pin|CS_SCREEN3_Pin
-                          |OLED_DC_Pin|STEP_EF_CS_Pin, GPIO_PIN_RESET);
-
-  /*Configure GPIO pin Output Level */
-  HAL_GPIO_WritePin(GPIOB, STEP_EF_DIR_Pin|ELECTRO_MAGNET_TOGGLE_Pin, GPIO_PIN_RESET);
-
-  /*Configure GPIO pin Output Level */
-  HAL_GPIO_WritePin(GPIOC, CS_J0_ENCODER_Pin|CS_J1_ENCODER_Pin|CS_J2_SETUP_Pin|CS_SCREEN1_Pin
-                          |OLED_RST_Pin, GPIO_PIN_RESET);
-
-  /*Configure GPIO pins : DIR_J2_Pin J2_HALL_Pin J1_HALL_Pin */
-  GPIO_InitStruct.Pin = DIR_J2_Pin|J2_HALL_Pin|J1_HALL_Pin;
-  GPIO_InitStruct.Mode = GPIO_MODE_INPUT;
-  GPIO_InitStruct.Pull = GPIO_NOPULL;
-  HAL_GPIO_Init(GPIOC, &GPIO_InitStruct);
-
-  /*Configure GPIO pins : J0_HALL_Pin STEP_J2_EN_Pin CS_SCREEN2_Pin CS_SCREEN3_Pin
-                           OLED_DC_Pin STEP_EF_CS_Pin */
-  GPIO_InitStruct.Pin = J0_HALL_Pin|STEP_J2_EN_Pin|CS_SCREEN2_Pin|CS_SCREEN3_Pin
-                          |OLED_DC_Pin|STEP_EF_CS_Pin;
-  GPIO_InitStruct.Mode = GPIO_MODE_OUTPUT_PP;
-  GPIO_InitStruct.Pull = GPIO_NOPULL;
-  GPIO_InitStruct.Speed = GPIO_SPEED_FREQ_LOW;
-  HAL_GPIO_Init(GPIOA, &GPIO_InitStruct);
-
-  /*Configure GPIO pins : BUTTON1_Pin BUTTON2_Pin ROT_BTN_Pin */
-  GPIO_InitStruct.Pin = BUTTON1_Pin|BUTTON2_Pin|ROT_BTN_Pin;
-  GPIO_InitStruct.Mode = GPIO_MODE_INPUT;
-  GPIO_InitStruct.Pull = GPIO_PULLUP;
-  HAL_GPIO_Init(GPIOB, &GPIO_InitStruct);
-
-  /*Configure GPIO pins : STEP_EF_DIR_Pin ELECTRO_MAGNET_TOGGLE_Pin */
-  GPIO_InitStruct.Pin = STEP_EF_DIR_Pin|ELECTRO_MAGNET_TOGGLE_Pin;
-  GPIO_InitStruct.Mode = GPIO_MODE_OUTPUT_PP;
-  GPIO_InitStruct.Pull = GPIO_NOPULL;
-  GPIO_InitStruct.Speed = GPIO_SPEED_FREQ_LOW;
-  HAL_GPIO_Init(GPIOB, &GPIO_InitStruct);
-
-  /*Configure GPIO pin : ROCKER_SWITCH_Pin */
-  GPIO_InitStruct.Pin = ROCKER_SWITCH_Pin;
-  GPIO_InitStruct.Mode = GPIO_MODE_INPUT;
-  GPIO_InitStruct.Pull = GPIO_NOPULL;
-  HAL_GPIO_Init(ROCKER_SWITCH_GPIO_Port, &GPIO_InitStruct);
-
-  /*Configure GPIO pins : CS_J0_ENCODER_Pin CS_J1_ENCODER_Pin CS_J2_SETUP_Pin CS_SCREEN1_Pin
-                           OLED_RST_Pin */
-  GPIO_InitStruct.Pin = CS_J0_ENCODER_Pin|CS_J1_ENCODER_Pin|CS_J2_SETUP_Pin|CS_SCREEN1_Pin
-                          |OLED_RST_Pin;
-  GPIO_InitStruct.Mode = GPIO_MODE_OUTPUT_PP;
-  GPIO_InitStruct.Pull = GPIO_NOPULL;
-  GPIO_InitStruct.Speed = GPIO_SPEED_FREQ_LOW;
-  HAL_GPIO_Init(GPIOC, &GPIO_InitStruct);
+  /* Latch all shared-bus selects inactive BEFORE changing modes or clocking SPI. */
+  HAL_GPIO_WritePin(GPIOC, CS_J0_ENCODER_Pin|CS_J1_ENCODER_Pin|CS_J2_SETUP_Pin|CS_SCREEN1_Pin|OLED_RST_Pin, GPIO_PIN_SET);
+  HAL_GPIO_WritePin(GPIOA, CS_SCREEN2_Pin|CS_SCREEN3_Pin|STEP_EF_CS_Pin, GPIO_PIN_SET);
+  HAL_GPIO_WritePin(GPIOA, OLED_DC_Pin, GPIO_PIN_RESET);
+  HAL_GPIO_WritePin(GPIOC, DIR_J2_Pin, GPIO_PIN_RESET);
+  GPIO_InitStruct.Mode=GPIO_MODE_OUTPUT_PP; GPIO_InitStruct.Pull=GPIO_NOPULL;
+  GPIO_InitStruct.Speed=GPIO_SPEED_FREQ_LOW;
+  GPIO_InitStruct.Pin=CS_J0_ENCODER_Pin|CS_J1_ENCODER_Pin|CS_J2_SETUP_Pin|CS_SCREEN1_Pin|OLED_RST_Pin|DIR_J2_Pin;
+  HAL_GPIO_Init(GPIOC,&GPIO_InitStruct);
+  GPIO_InitStruct.Pin=CS_SCREEN2_Pin|CS_SCREEN3_Pin|STEP_EF_CS_Pin|OLED_DC_Pin;
+  HAL_GPIO_Init(GPIOA,&GPIO_InitStruct);
+  /* Unknown control polarity: external inactive bias is a wiring prerequisite.
+   * Only reviewed configuration may turn these into driven outputs. */
+  GPIO_InitStruct.Mode=GPIO_MODE_INPUT; GPIO_InitStruct.Pull=GPIO_NOPULL;
+  GPIO_InitStruct.Pin=STEP_J2_EN_Pin; HAL_GPIO_Init(GPIOA,&GPIO_InitStruct);
+  GPIO_InitStruct.Pull=GPIO_NOPULL;
+  GPIO_InitStruct.Pin=ELECTRO_MAGNET_TOGGLE_Pin|STEP_EF_DIR_Pin|ROCKER_SWITCH_Pin;
+  HAL_GPIO_Init(GPIOB,&GPIO_InitStruct);
+  GPIO_InitStruct.Pin=J0_HALL_Pin; HAL_GPIO_Init(GPIOA,&GPIO_InitStruct);
+  GPIO_InitStruct.Pin=J1_HALL_Pin|J2_HALL_Pin; HAL_GPIO_Init(GPIOC,&GPIO_InitStruct);
+  GPIO_InitStruct.Pull=GPIO_PULLUP;
+  GPIO_InitStruct.Pin=BUTTON1_Pin|BUTTON2_Pin|ROT_BTN_Pin;
+  HAL_GPIO_Init(GPIOB,&GPIO_InitStruct);
 
   /* USER CODE BEGIN MX_GPIO_Init_2 */
 
@@ -784,6 +609,7 @@ void Error_Handler(void)
 {
   /* USER CODE BEGIN Error_Handler_Debug */
   /* User can add his own implementation to report the HAL error return state */
+  app_emergency_halt();
   __disable_irq();
   while (1)
   {

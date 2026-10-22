@@ -1,0 +1,53 @@
+#include "core_cpp/kinematics.h"
+#include <cmath>
+#include <cstdlib>
+#include <iostream>
+#include <limits>
+
+#define CHECK(x) do { if (!(x)) { std::cerr << "failure at line " << __LINE__ << ": " #x "\n"; std::exit(1); } } while(0)
+int main() {
+    using namespace scara;
+    constexpr double pi=3.14159265358979323846;
+    Geometry missing; Angles q; Point p;
+    CHECK(inverse(missing,{0,0},1,q)==Error::not_configured);
+    CHECK(std::isnan(q.joint0_rad));
+    // Synthetic geometry is a test fixture, never a hardware default.
+    Geometry g{200,150,0,0,0,0,0,-pi,pi,-pi,pi,0.001};
+    CHECK(valid(g));
+    CHECK(forward(g,{0,pi/2},p)==Error::none);
+    CHECK(std::abs(p.x_mm-200)<1e-10 && std::abs(p.y_mm-150)<1e-10);
+    CHECK(inverse(g,p,1,q)==Error::none);
+    CHECK(std::abs(q.joint0_rad)<1e-10 && std::abs(q.joint1_rad-pi/2)<1e-10);
+    CHECK(inverse(g,{400,0},1,q)==Error::unreachable);
+    CHECK(inverse(g,{0,0},1,q)==Error::unreachable);
+    CHECK(inverse(g,{350,0},1,q)==Error::singular);
+    CHECK(inverse(g,{50,0},1,q)==Error::singular);
+    CHECK(inverse(g,{std::numeric_limits<double>::infinity(),0},1,q)==Error::invalid);
+    CHECK(inverse(g,{250,100},0,q)==Error::invalid);
+    CHECK(forward(g,{0,std::numeric_limits<double>::quiet_NaN()},p)==Error::invalid);
+    CHECK(std::isnan(p.x_mm));
+    Geometry limited=g; limited.joint1_max_rad=0.1;
+    CHECK(inverse(limited,{200,150},1,q)==Error::joint_limit);
+    CHECK(forward(limited,{0,pi/2},p)==Error::joint_limit);
+    Geometry transformed=g;
+    transformed.tool_x_mm=12; transformed.tool_y_mm=-7;
+    transformed.frame_x_mm=30; transformed.frame_y_mm=-40; transformed.frame_yaw_rad=0.4;
+    unsigned roundtrips=0;
+    for(double a=-2.5;a<2.6;a+=0.31) for(double b=-2.5;b<2.6;b+=0.29) {
+        CHECK(forward(transformed,{a,b},p)==Error::none);
+        const double phase=std::atan2(transformed.tool_y_mm,transformed.link1_mm+transformed.tool_x_mm);
+        int elbow=std::sin(b+phase)>0?1:-1;
+        CHECK(inverse(transformed,p,elbow,q)==Error::none);
+        Point actual; CHECK(forward(transformed,q,actual)==Error::none);
+        CHECK(std::hypot(actual.x_mm-p.x_mm,actual.y_mm-p.y_mm)<1e-8);
+        ++roundtrips;
+    }
+    Geometry wrap=g; wrap.joint0_min_rad=0; wrap.joint0_max_rad=2*pi;
+    CHECK(inverse(wrap,{200,150},1,q)==Error::none);
+    CHECK(q.joint0_rad>=0 && q.joint0_rad<1e-10);
+    CHECK(forward(wrap,{5.5,1},p)==Error::none);
+    CHECK(inverse(wrap,p,1,q)==Error::none);
+    CHECK(std::abs(q.joint0_rad-5.5)<1e-10);
+    g.link0_mm=0; CHECK(!valid(g));
+    std::cout << "kinematics: limits, singularities, frames, tool offset, " << roundtrips << " round trips passed\n";
+}

@@ -1,0 +1,10 @@
+#ifndef CONTROL_TYPES_H
+#define CONTROL_TYPES_H
+#include <stdbool.h>
+#include <stdint.h>
+typedef enum {
+    MOTION_OK = 0, MOTION_BUSY, MOTION_INVALID, MOTION_NOT_CONFIGURED,
+    MOTION_UNHOMED, MOTION_COMM, MOTION_STALE, MOTION_DEVICE_FAULT,
+    MOTION_TIMEOUT, MOTION_UNSUPPORTED
+} motion_result_t;
+#endif

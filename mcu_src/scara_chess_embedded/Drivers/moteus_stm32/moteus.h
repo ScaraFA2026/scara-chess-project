@@ -113,6 +113,8 @@ struct moteus_motor {
     uint32_t timeout_ms;                 /**< Timeout for blocking commands */
 
     /* Statistics */
+    uint32_t last_rx_ms;                 /**< Timestamp of last parsed response */
+    uint32_t invalid_rx_count;           /**< Rejected malformed frames */
     uint32_t rx_count;                   /**< Number of responses received */
     uint32_t tx_count;                   /**< Number of commands sent */
     uint32_t error_count;                /**< Number of errors */
@@ -142,6 +144,8 @@ struct moteus_motor {
  * @note Bit timing must be configured in CubeMX. For 1 Mbps with 170 MHz clock:
  *       Prescaler=1, TimeSeg1=135, TimeSeg2=34, SyncJumpWidth=34
  */
+/* Deprecated: shared CAN setup belongs to the board owner. This legacy entry
+ * returns HAL_ERROR without altering filters, interrupts or peripheral state. */
 HAL_StatusTypeDef moteus_can_init(FDCAN_HandleTypeDef* hfdcan);
 
 /**
