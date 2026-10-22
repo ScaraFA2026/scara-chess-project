@@ -5,7 +5,7 @@
 #include <string.h>
 typedef struct {
     char events[64]; unsigned event_count, actions, fail_action, stops;
-    motion_result_t preflight_result, status_result;
+    motion_result_t preflight_result, status_result, failure_result;
     bool clearance, magnet_on;
     float z, q0, q1;
 } fixture_t;
@@ -14,7 +14,7 @@ static motion_result_t preflight(void *u,const float t[6],float c) {
     fixture_t *f=u;(void)t;(void)c;log_event(f,'P');return f->preflight_result;
 }
 static motion_result_t action(fixture_t *f,char event) {
-    log_event(f,event);f->actions++;return f->actions==f->fail_action?MOTION_COMM:MOTION_OK;
+    log_event(f,event);f->actions++;return f->actions==f->fail_action?f->failure_result:MOTION_OK;
 }
 static motion_result_t move_z(void *u,float z) {fixture_t *f=u;f->z=z;return action(f,'Z');}
 static motion_result_t move_xy(void *u,float a,float b) {
@@ -30,7 +30,7 @@ static const sequence_ops_t ops={preflight,move_z,move_xy,status,clearance,magne
 static const sequence_config_t config={true,50,5,7,200};
 static const float targets[6]={.1f,.2f,10,.3f,.4f,12};
 static void setup(scara_sequence_t*s,fixture_t*f) {
-    memset(f,0,sizeof(*f));f->clearance=true;sequence_init(s,&config,&ops,f);
+    memset(f,0,sizeof(*f));f->clearance=true;f->failure_result=MOTION_COMM;sequence_init(s,&config,&ops,f);
     assert(!sequence_active(s)&&f->actions==0&&s->stage==SEQ_IDLE);
 }
 static uint32_t run_to_stage(scara_sequence_t*s,sequence_stage_t stage,uint32_t now) {
@@ -45,6 +45,8 @@ int main(void) {
     s.config=config;s.config.clearance_mm=NAN;assert(sequence_start(&s,targets,0)==MOTION_NOT_CONFIGURED);
     s.config=config;s.config.timeout_ms=0x80000000u;assert(sequence_start(&s,targets,0)==MOTION_NOT_CONFIGURED);
     s.config=config;s.config.pickup_dwell_ms=200;assert(sequence_start(&s,targets,0)==MOTION_NOT_CONFIGURED);
+    s.config=config;s.config.pickup_dwell_ms=100;s.config.release_dwell_ms=100;
+    assert(sequence_start(&s,targets,0)==MOTION_NOT_CONFIGURED&&f.actions==0);
     s.config=config;assert(sequence_start(&s,NULL,0)==MOTION_INVALID);
     float t[6];memcpy(t,targets,sizeof(t));
     for(unsigned i=0;i<6;i++){t[i]=NAN;assert(sequence_start(&s,t,0)==MOTION_INVALID);t[i]=targets[i];}
@@ -102,5 +104,28 @@ int main(void) {
     setup(&s,&f);assert(sequence_start(&s,targets,0)==MOTION_OK);
     now=run_to_stage(&s,SEQ_PICK_DWELL,0);assert(f.magnet_on);
     sequence_abort(&s,MOTION_DEVICE_FAULT);assert(s.stage==SEQ_FAULT&&f.magnet_on&&f.stops==1);
+    for(unsigned failed=1;failed<=9;failed++) {
+        setup(&s,&f);f.fail_action=failed;f.failure_result=MOTION_BUSY;
+        motion_result_t r=sequence_start(&s,targets,0);
+        if(failed==1)assert(r==MOTION_DEVICE_FAULT);
+        for(unsigned i=1;i<100&&s.stage!=SEQ_FAULT;i++)sequence_tick(&s,i);
+        assert(s.stage==SEQ_FAULT&&s.result==MOTION_DEVICE_FAULT&&f.stops==1);
+        assert(sequence_tick(&s,101)==MOTION_DEVICE_FAULT);
+    }
+    /* An incomplete adapter cannot begin a sequence and cannot dereference a
+     * missing callback. These failures cause no movement or magnet command. */
+    for(unsigned missing=0;missing<7;missing++) {
+        setup(&s,&f);
+        switch(missing) {
+        case 0:s.ops.preflight=NULL;break;case 1:s.ops.move_z=NULL;break;
+        case 2:s.ops.move_xy=NULL;break;case 3:s.ops.status=NULL;break;
+        case 4:s.ops.clearance=NULL;break;case 5:s.ops.magnet=NULL;break;
+        default:s.ops.stop=NULL;break;
+        }
+        assert(sequence_start(&s,targets,0)==MOTION_NOT_CONFIGURED&&f.actions==0);
+    }
+    sequence_init(&s,NULL,NULL,NULL);assert(sequence_start(&s,targets,0)==MOTION_NOT_CONFIGURED);
+    assert(!sequence_active(NULL)&&sequence_start(NULL,targets,0)==MOTION_INVALID);
+    assert(sequence_tick(NULL,0)==MOTION_INVALID);sequence_abort(NULL,MOTION_TIMEOUT);
     puts("Sequence tests passed: ordered stages, clearance gates, every command/status failure, dwell/deadline wrap, no boot actuation");
 }

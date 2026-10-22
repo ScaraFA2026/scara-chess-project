@@ -12,6 +12,9 @@ RCC_TypeDef test_rcc;
 GPIO_TypeDef test_gpio;
 static uint32_t tick_ms, writes, starts, spi_frames;
 static int spi_failure;
+static uint32_t spi_fail_at;
+static int ignored_write_reg = -1;
+static bool gstat_clear_stuck;
 static uint32_t registers[128];
 static uint8_t pending_tmc;
 static uint16_t pending_as, as_angle=8192, as_diag=0x100;
@@ -25,13 +28,16 @@ int HAL_SPI_GetState(SPI_HandleTypeDef *s) {(void)s;return HAL_SPI_STATE_READY;}
 static uint16_t parity_word(uint16_t n) {return as5048a_even_parity(n)?n:n|0x8000;}
 HAL_StatusTypeDef HAL_SPI_TransmitReceive(SPI_HandleTypeDef *s,uint8_t *tx,uint8_t *rx,uint16_t n,uint32_t timeout) {
     assert(timeout == 1); spi_frames++;
-    if (spi_failure) return HAL_TIMEOUT;
+    if (spi_failure || spi_frames == spi_fail_at) return HAL_TIMEOUT;
     if (s->Init.DataSize==SPI_DATASIZE_8BIT) {
         assert(n==5); uint32_t value=registers[pending_tmc];
         uint8_t r=tx[0]&0x7f;
         if(tx[0]&0x80) {
             uint32_t v=((uint32_t)tx[1]<<24)|((uint32_t)tx[2]<<16)|((uint32_t)tx[3]<<8)|tx[4];
-            if(r==TMC2240_GSTAT) registers[r]&=~v; else registers[r]=v;
+            if ((int)r != ignored_write_reg) {
+                if(r==TMC2240_GSTAT) { if(!gstat_clear_stuck) registers[r]&=~v; }
+                else registers[r]=v;
+            }
         }
         pending_tmc=r;
         rx[0]=0;rx[1]=value>>24;rx[2]=value>>16;rx[3]=value>>8;rx[4]=value;
@@ -84,17 +90,21 @@ int main(void) {
     assert(test_gpio.odr&STEP_J2_EN_Pin);
     assert(!ef->enabled&&!ef->position_valid);
     registers[TMC2240_IOIN]=0x40000000;
+
     assert(end_effector_prepare_driver(ef)==MOTION_OK&&!ef->enabled);
     assert(end_effector_preflight(ef,1)==MOTION_UNHOMED);
     test_gpio.idr=J2_HALL_Pin;
     assert(end_effector_home(ef,0)==MOTION_DEVICE_FAULT&&starts==0);
+    assert(!ef->position_valid&&ef->result==MOTION_DEVICE_FAULT);
+    assert(end_effector_recover(ef)==MOTION_OK);
     test_gpio.idr=0;
     assert(end_effector_home(ef,0)==MOTION_OK);
     assert(!(test_gpio.odr&DIR_J2_Pin));
-    advance(ef,1);assert(starts==1&&test_tim1.RCR==39999&&ef->phase==EF_HOMING);
-    test_gpio.idr=J2_HALL_Pin;advance(ef,2);
+    advance(ef,1);assert(starts==0&&ef->phase==EF_HOME_SETUP);
+    advance(ef,2);assert(starts==1&&test_tim1.RCR==39999&&ef->phase==EF_HOMING);
+    test_gpio.idr=J2_HALL_Pin;advance(ef,3);
     assert(!(test_tim1.CR1&TIM_CR1_CEN)&&!ef->position_valid);
-    advance(ef,7);assert(ef->position_valid&&ef->absolute_height==0&&ef->result==MOTION_OK);
+    advance(ef,8);assert(ef->position_valid&&ef->absolute_height==0&&ef->result==MOTION_OK);
     uint32_t prev_starts=starts;
     assert(end_effector_start_z(ef,0,8)==MOTION_OK&&starts==prev_starts);
     assert(end_effector_start_z(ef,0.0001f,8)==MOTION_OK&&starts==prev_starts&&ef->absolute_height==0);
@@ -103,39 +113,40 @@ int main(void) {
     assert(end_effector_preflight(ef,81)==MOTION_INVALID);
     assert(end_effector_start_z(ef,1,8)==MOTION_OK);
     assert(end_effector_start_z(ef,2,8)==MOTION_BUSY);
-    advance(ef,9);assert(test_tim1.RCR==799&&test_gpio.odr&DIR_J2_Pin);
-    finish_burst();advance(ef,10);assert(ef->absolute_height==1&&ef->result==MOTION_OK);
+    advance(ef,9);assert(ef->phase==EF_SETUP&&starts==prev_starts);
+    advance(ef,10);assert(test_tim1.RCR==799&&test_gpio.odr&DIR_J2_Pin);
+    finish_burst();advance(ef,11);assert(ef->absolute_height==1&&ef->result==MOTION_OK);
     assert(end_effector_start_z(ef,0,11)==MOTION_OK);
-    advance(ef,12);assert(!(test_gpio.odr&DIR_J2_Pin));
-    finish_burst();advance(ef,13);assert(ef->absolute_height==0);
+    advance(ef,13);assert(!(test_gpio.odr&DIR_J2_Pin));
+    finish_burst();advance(ef,14);assert(ef->absolute_height==0);
     /* Exercise the actual TIM1 register path at both RCR boundaries. */
     EndEffector_t boundary=*ef;
     boundary.config.steps_per_mm=1024;boundary.config.max_mm=64;
     assert(end_effector_start_z(&boundary,64,14)==MOTION_OK);
-    advance(&boundary,15);assert(test_tim1.RCR==65535);
-    finish_burst();advance(&boundary,16);assert(boundary.absolute_height==64);
+    advance(&boundary,16);assert(test_tim1.RCR==65535);
+    finish_burst();advance(&boundary,17);assert(boundary.absolute_height==64);
     boundary.absolute_height=0;
     assert(end_effector_start_z(&boundary,1.0f/1024,17)==MOTION_OK);
-    advance(&boundary,18);assert(test_tim1.RCR==0);
-    finish_burst();advance(&boundary,19);assert(boundary.absolute_height==1.0f/1024);
+    advance(&boundary,19);assert(test_tim1.RCR==0);
+    finish_burst();advance(&boundary,20);assert(boundary.absolute_height==1.0f/1024);
     assert(end_effector_configure_magnet(ef,true,GPIO_PIN_SET)==MOTION_OK);
     assert(end_effector_set_magnet(ef,true)==MOTION_OK);
     assert(end_effector_stop(ef,MOTION_TIMEOUT)==MOTION_TIMEOUT);
     assert(ef->magnet_on&&ef->enabled&&!ef->position_valid&&(test_gpio.odr&ELECTRO_MAGNET_TOGGLE_Pin));
     assert(end_effector_recover(ef)==MOTION_OK&&ef->result==MOTION_UNHOMED);
-    test_gpio.idr=0;assert(end_effector_home(ef,20)==MOTION_OK);advance(ef,21);
-    test_gpio.idr=J2_HALL_Pin;advance(ef,22);test_gpio.idr=0;advance(ef,23);
+    test_gpio.idr=0;assert(end_effector_home(ef,20)==MOTION_OK);advance(ef,22);
+    test_gpio.idr=J2_HALL_Pin;advance(ef,23);test_gpio.idr=0;advance(ef,24);
     assert(ef->result==MOTION_DEVICE_FAULT&&!ef->position_valid);
     assert(end_effector_recover(ef)==MOTION_OK);
-    assert(end_effector_home(ef,30)==MOTION_OK);advance(ef,31);finish_burst();advance(ef,32);
+    assert(end_effector_home(ef,30)==MOTION_OK);advance(ef,32);finish_burst();advance(ef,33);
     assert(ef->result==MOTION_TIMEOUT&&!ef->position_valid);
     assert(end_effector_recover(ef)==MOTION_OK);
-    assert(end_effector_home(ef,40)==MOTION_OK);advance(ef,41);spi_failure=1;advance(ef,61);
+    assert(end_effector_home(ef,40)==MOTION_OK);advance(ef,42);spi_failure=1;advance(ef,61);
     assert(end_effector_service_driver(ef,61)==MOTION_COMM);
     assert(ef->result==MOTION_COMM&&!ef->position_valid&&!(test_tim1.CR1&TIM_CR1_CEN));spi_failure=0;
     assert(end_effector_recover(ef)==MOTION_OK);
     assert(end_effector_service_driver(ef,UINT32_MAX-10)==MOTION_UNHOMED);
-    assert(end_effector_home(ef,UINT32_MAX-10)==MOTION_OK);advance(ef,UINT32_MAX-9);
+    assert(end_effector_home(ef,UINT32_MAX-10)==MOTION_OK);advance(ef,UINT32_MAX-8);
     advance(ef,100000);assert(ef->result==MOTION_TIMEOUT);
     boundary=*ef;boundary.result=MOTION_OK;boundary.position_valid=true;boundary.absolute_height=0;
     boundary.last_driver_check_ms=100000;prev_starts=starts;
@@ -152,6 +163,75 @@ int main(void) {
     assert(end_effector_service_driver(&boundary,100062)==MOTION_DEVICE_FAULT&&!boundary.driver_ready);
     assert(end_effector_start_z(&boundary,1,100063)==MOTION_NOT_CONFIGURED&&starts==prev_starts);
     registers[TMC2240_IOIN]=0x40000000;
+
+    /* Preparation is a transaction: any one of its 24 physical frames can
+     * fail, including the final reset-flag readback, without retaining ready. */
+    EndEffector_t retry;
+    prev_starts=starts;
+    for(unsigned failure=1;failure<=24;failure++) {
+        retry=*ef;retry.enabled=false;retry.driver_ready=true;retry.position_valid=true;
+        retry.absolute_height=0;retry.result=MOTION_OK;retry.phase=EF_IDLE;
+        registers[TMC2240_GSTAT]=0;spi_fail_at=spi_frames+failure;
+        assert(end_effector_prepare_driver(&retry)==MOTION_COMM);
+        assert(!retry.driver_ready&&!retry.position_valid&&!retry.enabled&&retry.result==MOTION_COMM);
+        assert(starts==prev_starts&&retry.magnet_on);
+    }
+    spi_fail_at=0;
+    retry=*ef;retry.enabled=false;retry.phase=EF_IDLE;
+    registers[TMC2240_GSTAT]=9;gstat_clear_stuck=true;
+    assert(end_effector_prepare_driver(&retry)==MOTION_DEVICE_FAULT&&!retry.driver_ready);
+    gstat_clear_stuck=false;
+    assert(end_effector_prepare_driver(&retry)==MOTION_OK&&retry.driver_ready&&registers[TMC2240_GSTAT]==0);
+    registers[TMC2240_GLOBAL_SCALER]=0;ignored_write_reg=TMC2240_GLOBAL_SCALER;
+    assert(end_effector_prepare_driver(&retry)==MOTION_COMM&&!retry.driver_ready);
+    assert(tmc2240_port_error()==HAL_ERROR);ignored_write_reg=-1;
+    assert(end_effector_prepare_driver(&retry)==MOTION_OK);
+    for(unsigned failure=1;failure<=6;failure++) {
+        retry.position_valid=true;retry.absolute_height=1;retry.result=MOTION_OK;retry.enabled=true;
+        spi_fail_at=spi_frames+failure;
+        assert(end_effector_recover(&retry)==MOTION_COMM);
+        assert(!retry.position_valid&&isnan(retry.absolute_height)&&retry.result==MOTION_COMM);
+        assert(retry.enabled&&retry.magnet_on&&!(test_tim1.CR1&TIM_CR1_CEN));
+    }
+    spi_fail_at=0;retry.enabled=false;
+    assert(end_effector_recover(&retry)==MOTION_OK);
+    registers[TMC2240_GSTAT]=1;retry.position_valid=true;retry.result=MOTION_OK;
+    assert(end_effector_recover(&retry)==MOTION_DEVICE_FAULT&&!retry.driver_ready&&!retry.position_valid);
+    registers[TMC2240_GSTAT]=0;
+
+    /* Config limits are checked before enabling or emitting any pulse. */
+    ef_config_t invalid=c;invalid.tmc_gconf=1;
+    assert(end_effector_configure(&retry,&invalid)==MOTION_INVALID&&!retry.configured&&!retry.driver_ready);
+    invalid=c;invalid.tmc_chopconf|=0x2000;
+    assert(end_effector_configure(&retry,&invalid)==MOTION_INVALID);
+    tim.Init.Prescaler=UINT32_MAX;
+    assert(end_effector_configure(&retry,&c)==MOTION_INVALID);tim.Init.Prescaler=169;
+    invalid=c;invalid.home_search_mm=.0008f;
+    assert(end_effector_configure(&retry,&invalid)==MOTION_INVALID); /* Less than one complete step. */
+    invalid=c;invalid.timer_tick_hz=170000000;invalid.pulse_hz=85000000;tim.Init.Prescaler=0;
+    assert(end_effector_configure(&retry,&invalid)==MOTION_INVALID);tim.Init.Prescaler=169;
+    invalid=c;invalid.tmc_chopconf=0x08000005;invalid.pulse_hz=20000;
+    assert(end_effector_configure(&retry,&invalid)==MOTION_INVALID); /* Fullstep input maximum. */
+    invalid=c;invalid.home_search_mm=.0019f;
+    assert(end_effector_configure(&retry,&invalid)==MOTION_OK);
+    tick_ms=200000;assert(end_effector_prepare_driver(&retry)==MOTION_OK);
+    test_gpio.idr=0;assert(end_effector_home(&retry,tick_ms)==MOTION_OK&&retry.pulses==1);
+    assert((double)retry.pulses/retry.config.steps_per_mm<=retry.config.home_search_mm);
+    assert(end_effector_stop(&retry,MOTION_TIMEOUT)==MOTION_TIMEOUT);
+    uint32_t before=spi_frames;spi3.Init.FirstBit=1;
+    assert(end_effector_probe(&retry)==MOTION_COMM&&spi_frames==before);spi3.Init.FirstBit=SPI_FIRSTBIT_MSB;
+    assert(!tmc2240_port_read(0x80,&count)&&tmc2240_port_error()==HAL_ERROR);
+
+    uint32_t seed=17;
+    for(unsigned i=0;i<20000;i++) {
+        seed=seed*1664525U+1013904223U;
+        float distance=(float)(seed%200000U)/2000.0f, scale=1.0f+(seed%1000U);
+        uint32_t positive,negative;
+        bool a=ef_distance_to_steps(distance,scale,&positive);
+        bool b=ef_distance_to_steps(-distance,scale,&negative);
+        assert(a==b);
+        if(a)assert(positive==negative&&positive<=65536&&fabs((double)positive-(double)distance*scale)<=.5);
+    }
 
     for(unsigned i=0;i<65536;i++) {
         unsigned bits=0; for(unsigned j=0;j<16;j++) bits+=(i>>j)&1;
@@ -180,5 +260,24 @@ int main(void) {
     spi_failure=1;assert(as5048a_sample(&sensor,106)==MOTION_COMM);spi_failure=0;
     as_angle=100;assert(as5048a_sample(&sensor,107)==MOTION_OK&&sensor.valid);
     spi2.Init.CLKPolarity=1;assert(as5048a_sample(&sensor,108)==MOTION_NOT_CONFIGURED);
+    spi2.Init.CLKPolarity=SPI_POLARITY_LOW;
+    cal=(as5048a_calibration_t){.valid=true,.zero_raw=4000,.direction=1,.zero_joint_rev=0,
+        .min_joint_rev=-.49f,.max_joint_rev=.49f,.lut_count=2};
+    cal.lut_raw[1]=16384;cal.lut_correction_rev[0]=cal.lut_correction_rev[1]=1000000;
+    for(int direction=-1;direction<=1;direction+=2) {
+        cal.direction=(int8_t)direction;
+        for(unsigned raw=0;raw<16384;raw++) {
+            double expected=direction*((double)raw-cal.zero_raw)/16384;
+            expected+=ceil((double)cal.min_joint_rev-expected);
+            motion_result_t r=as5048a_map(&cal,(uint16_t)raw,&rev);
+            if(expected<=cal.max_joint_rev)assert(r==MOTION_OK&&fabs((double)rev-expected)<1e-7);
+            else assert(r==MOTION_INVALID&&isnan(rev));
+        }
+    }
+    rev=1;assert(as5048a_map(&cal,16384,&rev)==MOTION_INVALID&&isnan(rev));
+    assert(as5048a_configure(&sensor,&cal)==MOTION_OK);
+    cal.zero_joint_rev=1000000;cal.min_joint_rev=999999.75f;cal.max_joint_rev=1000000.25f;
+    assert(as5048a_configure(&sensor,&cal)==MOTION_NOT_CONFIGURED&&!sensor.mapped_valid&&!sensor.calibration.valid);
+    assert(as5048a_sample(&sensor,109)==MOTION_OK&&!sensor.mapped_valid);
     puts("Z/TMC/AS5048A tests passed (synthetic HAL only; no hardware verification)");
 }

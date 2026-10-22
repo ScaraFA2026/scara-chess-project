@@ -1,0 +1,68 @@
+name: Software checks
+
+on:
+  push:
+    branches: [codex/ians-codex-code, codex/ians-dev-board-tests]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: software-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  native:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Test firmware logic and host protocol without hardware
+        run: |
+          python3 tools/test_firmware_logic.py --out "$RUNNER_TEMP/firmware-tests"
+          python3 tools/test_host.py --out "$RUNNER_TEMP/host-tests"
+          python3 -m unittest discover -s tests -p test_build_tool.py -v
+      - name: Build and test C++ package
+        run: |
+          cmake -S src/core_cpp -B "$RUNNER_TEMP/host-build" -DCMAKE_BUILD_TYPE=Release
+          cmake --build "$RUNNER_TEMP/host-build" --parallel 2
+          ctest --test-dir "$RUNNER_TEMP/host-build" --output-on-failure
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: native-test-results
+          path: |
+            ${{ runner.temp }}/firmware-tests/results.json
+            ${{ runner.temp }}/host-tests/host-tests.log
+          retention-days: 14
+  firmware:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [production, diagnostic]
+        config: [Debug, Release]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Install target compiler
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends gcc-arm-none-eabi libnewlib-arm-none-eabi
+          arm-none-eabi-gcc --version
+      - name: Build STM32 firmware with unset physical configuration
+        run: python3 tools/build_firmware.py --out "$RUNNER_TEMP/firmware" --mode '${{ matrix.mode }}' --config '${{ matrix.config }}' --diagnostic-mask 0x3ffff
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: firmware-${{ matrix.mode }}-${{ matrix.config }}
+          path: |
+            ${{ runner.temp }}/firmware/build.json
+            ${{ runner.temp }}/firmware/scara.map
+          retention-days: 14

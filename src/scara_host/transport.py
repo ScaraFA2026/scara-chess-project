@@ -7,7 +7,7 @@ import struct
 import time
 from typing import Callable
 
-from .protocol import Command, Opcode, Phase, Reply, REQUEST_CAN_ID, REPLY_CAN_ID
+from .protocol import Command, Opcode, Phase, Reply, REQUEST_CAN_ID, REPLY_CAN_ID, uint32
 
 
 class UnknownOutcome(TimeoutError):
@@ -31,6 +31,8 @@ class SocketCan:
         self.sock.close()
 
     def send(self, payload: bytes) -> None:
+        if len(payload) != 64:
+            raise ValueError("CAN-FD command payload must be exactly 64 bytes")
         # struct canfd_frame: can_id, length, flags(BRS), reserved[2], data[64].
         frame = struct.pack("=IBB2x64s", REQUEST_CAN_ID, 64, 1, payload)
         # A congested/down bus must not block the host beyond its deadline.
@@ -60,8 +62,10 @@ def transact(transport, command: Command, *, boot_token: int | None,
     if (not math.isfinite(timeout) or not math.isfinite(retry_interval) or
             not 0 < timeout <= 86400 or not 0 < retry_interval <= 86400):
         raise ValueError("timeout and retry interval must be finite and in (0,86400] seconds")
-    if command.opcode != Opcode.STATUS and (boot_token is None or not 1 <= boot_token <= 0xffffffff):
-        raise ValueError("sending a command requires the boot token observed in STATUS")
+    if boot_token is not None:
+        uint32(boot_token, "boot token")
+    if command.opcode != Opcode.STATUS and (not boot_token or boot_token != command.boot_token):
+        raise ValueError("sending requires the command's current boot token observed in STATUS")
     payload = command.encode()
     started = clock()
     next_send = started
@@ -75,10 +79,15 @@ def transact(transport, command: Command, *, boot_token: int | None,
             except OSError as exc:
                 raise UnknownOutcome(f"CAN send failed; outcome unknown: {exc}") from exc
             next_send = now + retry_interval
+        now = clock()
+        if now - started >= timeout:
+            raise UnknownOutcome("host deadline elapsed after send; physical outcome unknown")
         try:
-            data = transport.receive(min(next_send - now, timeout - (now - started)))
+            data = transport.receive(max(0.0, min(next_send - now, timeout - (now - started))))
         except OSError as exc:
             raise UnknownOutcome(f"CAN receive failed after send; outcome unknown: {exc}") from exc
+        if clock() - started >= timeout:
+            raise UnknownOutcome("host deadline elapsed while awaiting reply; physical outcome unknown")
         if data is None:
             continue
         try:
@@ -92,6 +101,9 @@ def transact(transport, command: Command, *, boot_token: int | None,
         if boot_token is not None and reply.boot_token != boot_token:
             raise UnknownOutcome("MCU boot token changed; previous physical outcome unknown; session must be reopened")
         if on_reply:
-            on_reply(reply)
+            try:
+                on_reply(reply)
+            except Exception as exc:
+                raise UnknownOutcome(f"reply reporting failed after send; inspect the result before retrying: {exc}") from exc
         if reply.phase != Phase.ACCEPTED:
             return reply

@@ -24,6 +24,16 @@ HAL_StatusTypeDef moteus_can_transmit(FDCAN_HandleTypeDef* hfdcan,
 static moteus_motor_t motor_pool[MOTEUS_MAX_MOTORS];
 static moteus_motor_t* motor_registry[128] = {NULL};  /* Index by motor ID */
 
+static bool motor_is_registered(const moteus_motor_t *motor)
+{
+    /* A deinitialized handle must never transmit a zero destination/bus. */
+    for (unsigned i = 0; i < MOTEUS_MAX_MOTORS; ++i) {
+        if (motor != &motor_pool[i]) continue;
+        return motor->registered && motor->hfdcan && motor->id > 0 && motor->id < 128 &&
+            motor_registry[motor->id] == motor;
+    }
+    return false;
+}
 
 /* ============================================================================
  * Initialization
@@ -85,7 +95,7 @@ moteus_motor_t* moteus_init(FDCAN_HandleTypeDef* hfdcan, uint8_t motor_id)
 
 void moteus_deinit(moteus_motor_t* motor)
 {
-    if (motor == NULL) return;
+    if (!motor_is_registered(motor)) return;
 
     /* Unregister */
     if (motor->id <= 127 && motor_registry[motor->id] == motor) {
@@ -103,14 +113,14 @@ void moteus_deinit(moteus_motor_t* motor)
 void moteus_set_query_resolution(moteus_motor_t* motor,
                                   const moteus_query_resolution_t* res)
 {
-    if (motor == NULL || res == NULL) return;
+    if (!motor_is_registered(motor) || res == NULL) return;
     motor->query_res = *res;
 }
 
 void moteus_set_command_resolution(moteus_motor_t* motor,
                                     const moteus_position_resolution_t* res)
 {
-    if (motor == NULL || res == NULL) return;
+    if (!motor_is_registered(motor) || res == NULL) return;
     motor->cmd_res = *res;
 }
 
@@ -118,7 +128,7 @@ void moteus_set_response_callback(moteus_motor_t* motor,
                                    moteus_response_cb_t callback,
                                    void* user_data)
 {
-    if (motor == NULL) return;
+    if (!motor_is_registered(motor)) return;
     motor->response_cb = callback;
     motor->response_user_data = user_data;
 }
@@ -127,7 +137,7 @@ void moteus_set_error_callback(moteus_motor_t* motor,
                                 moteus_error_cb_t callback,
                                 void* user_data)
 {
-    if (motor == NULL) return;
+    if (!motor_is_registered(motor)) return;
     motor->error_cb = callback;
     motor->error_user_data = user_data;
 }
@@ -442,7 +452,7 @@ static HAL_StatusTypeDef send_diagnostic_read(moteus_motor_t* motor, uint8_t cha
 
 const moteus_result_t* moteus_set_stop(moteus_motor_t* motor)
 {
-    if (motor == NULL) return NULL;
+    if (!motor_is_registered(motor)) return NULL;
 
     if (send_stop(motor) != HAL_OK) {
         motor->last_error = MOTEUS_ERR_TX_FAILED;
@@ -466,7 +476,7 @@ const moteus_result_t* moteus_set_stop(moteus_motor_t* motor)
 
 const moteus_result_t* moteus_set_brake(moteus_motor_t* motor)
 {
-    if (motor == NULL) return NULL;
+    if (!motor_is_registered(motor)) return NULL;
 
     if (send_brake(motor) != HAL_OK) {
         motor->last_error = MOTEUS_ERR_TX_FAILED;
@@ -487,7 +497,7 @@ const moteus_result_t* moteus_set_brake(moteus_motor_t* motor)
 
 const moteus_result_t* moteus_set_query(moteus_motor_t* motor)
 {
-    if (motor == NULL) return NULL;
+    if (!motor_is_registered(motor)) return NULL;
 
     if (send_query(motor) != HAL_OK) {
         motor->last_error = MOTEUS_ERR_TX_FAILED;
@@ -507,7 +517,7 @@ const moteus_result_t* moteus_set_query(moteus_motor_t* motor)
 const moteus_result_t* moteus_set_position(moteus_motor_t* motor,
                                             const moteus_position_cmd_t* cmd)
 {
-    if (motor == NULL || cmd == NULL) return NULL;
+    if (!motor_is_registered(motor) || cmd == NULL) return NULL;
 
     if (send_position(motor, cmd) != HAL_OK) {
         motor->last_error = MOTEUS_ERR_TX_FAILED;
@@ -528,7 +538,7 @@ const moteus_result_t* moteus_set_position(moteus_motor_t* motor,
 
 const moteus_result_t* moteus_set_torque(moteus_motor_t* motor, float torque)
 {
-    if (motor == NULL) return NULL;
+    if (!motor_is_registered(motor)) return NULL;
 
     if (send_torque(motor, torque) != HAL_OK) {
         motor->last_error = MOTEUS_ERR_TX_FAILED;
@@ -550,7 +560,7 @@ const moteus_result_t* moteus_set_torque(moteus_motor_t* motor, float torque)
 const moteus_result_t* moteus_set_stay_within(moteus_motor_t* motor,
                                                const moteus_stay_within_cmd_t* cmd)
 {
-    if (motor == NULL || cmd == NULL) return NULL;
+    if (!motor_is_registered(motor) || cmd == NULL) return NULL;
 
     if (send_stay_within(motor, cmd) != HAL_OK) {
         motor->last_error = MOTEUS_ERR_TX_FAILED;
@@ -572,7 +582,7 @@ const moteus_result_t* moteus_set_stay_within(moteus_motor_t* motor,
 const moteus_result_t* moteus_set_vfoc(moteus_motor_t* motor,
                                         const moteus_vfoc_cmd_t* cmd)
 {
-    if (motor == NULL || cmd == NULL) return NULL;
+    if (!motor_is_registered(motor) || cmd == NULL) return NULL;
 
     if (send_vfoc(motor, cmd) != HAL_OK) {
         motor->last_error = MOTEUS_ERR_TX_FAILED;
@@ -593,7 +603,7 @@ const moteus_result_t* moteus_set_vfoc(moteus_motor_t* motor,
 
 const moteus_result_t* moteus_set_rezero(moteus_motor_t* motor, float position)
 {
-    if (motor == NULL) return NULL;
+    if (!motor_is_registered(motor)) return NULL;
 
     if (send_rezero(motor, position) != HAL_OK) {
         motor->last_error = MOTEUS_ERR_TX_FAILED;
@@ -614,7 +624,7 @@ const moteus_result_t* moteus_set_rezero(moteus_motor_t* motor, float position)
 
 const moteus_result_t* moteus_set_output_exact(moteus_motor_t* motor, float position)
 {
-    if (motor == NULL) return NULL;
+    if (!motor_is_registered(motor)) return NULL;
 
     if (send_output_exact(motor, position) != HAL_OK) {
         motor->last_error = MOTEUS_ERR_TX_FAILED;
@@ -635,7 +645,7 @@ const moteus_result_t* moteus_set_output_exact(moteus_motor_t* motor, float posi
 
 const moteus_result_t* moteus_set_require_reindex(moteus_motor_t* motor)
 {
-    if (motor == NULL) return NULL;
+    if (!motor_is_registered(motor)) return NULL;
 
     if (send_require_reindex(motor) != HAL_OK) {
         motor->last_error = MOTEUS_ERR_TX_FAILED;
@@ -656,7 +666,7 @@ const moteus_result_t* moteus_set_require_reindex(moteus_motor_t* motor)
 
 const moteus_result_t* moteus_set_recapture(moteus_motor_t* motor)
 {
-    if (motor == NULL) return NULL;
+    if (!motor_is_registered(motor)) return NULL;
 
     if (send_recapture(motor) != HAL_OK) {
         motor->last_error = MOTEUS_ERR_TX_FAILED;
@@ -678,7 +688,7 @@ const moteus_result_t* moteus_set_recapture(moteus_motor_t* motor)
 const moteus_result_t* moteus_set_gpio(moteus_motor_t* motor,
                                         const moteus_gpio_cmd_t* cmd)
 {
-    if (motor == NULL || cmd == NULL) return NULL;
+    if (!motor_is_registered(motor) || cmd == NULL) return NULL;
 
     if (send_gpio_write(motor, cmd) != HAL_OK) {
         motor->last_error = MOTEUS_ERR_TX_FAILED;
@@ -700,7 +710,7 @@ const moteus_result_t* moteus_set_gpio(moteus_motor_t* motor,
 const moteus_result_t* moteus_read_gpio(moteus_motor_t* motor,
                                          moteus_gpio_result_t* result)
 {
-    if (motor == NULL) return NULL;
+    if (!motor_is_registered(motor)) return NULL;
 
     if (send_gpio_read(motor) != HAL_OK) {
         motor->last_error = MOTEUS_ERR_TX_FAILED;
@@ -726,7 +736,7 @@ const moteus_result_t* moteus_read_gpio(moteus_motor_t* motor,
 const moteus_result_t* moteus_read_analog(moteus_motor_t* motor,
                                           moteus_analog_result_t* result)
 {
-    if (motor == NULL) return NULL;
+    if (!motor_is_registered(motor)) return NULL;
 
     if (send_analog_read(motor) != HAL_OK) {
         motor->last_error = MOTEUS_ERR_TX_FAILED;
@@ -753,7 +763,7 @@ const moteus_result_t* moteus_diagnostic_write(moteus_motor_t* motor,
                                                 const moteus_diagnostic_cmd_t* cmd,
                                                 moteus_diagnostic_result_t* response)
 {
-    if (motor == NULL || cmd == NULL) return NULL;
+    if (!motor_is_registered(motor) || cmd == NULL) return NULL;
 
     if (send_diagnostic_write(motor, cmd) != HAL_OK) {
         motor->last_error = MOTEUS_ERR_TX_FAILED;
@@ -785,7 +795,7 @@ const moteus_result_t* moteus_diagnostic_read(moteus_motor_t* motor,
                                                uint8_t channel,
                                                moteus_diagnostic_result_t* response)
 {
-    if (motor == NULL || response == NULL) return NULL;
+    if (!motor_is_registered(motor) || response == NULL) return NULL;
 
     if (send_diagnostic_read(motor, channel) != HAL_OK) {
         motor->last_error = MOTEUS_ERR_TX_FAILED;
@@ -816,7 +826,7 @@ const moteus_result_t* moteus_diagnostic_command(moteus_motor_t* motor,
                                                   char* response,
                                                   size_t response_len)
 {
-    if (motor == NULL || command == NULL) return NULL;
+    if (!motor_is_registered(motor) || command == NULL) return NULL;
 
     const uint8_t channel = MOTEUS_DIAG_CHANNEL_CONFIG;
 
@@ -914,104 +924,104 @@ const moteus_result_t* moteus_diagnostic_command(moteus_motor_t* motor,
 
 HAL_StatusTypeDef moteus_begin_stop(moteus_motor_t* motor)
 {
-    if (motor == NULL) return HAL_ERROR;
+    if (!motor_is_registered(motor)) return HAL_ERROR;
     return send_stop(motor);
 }
 
 HAL_StatusTypeDef moteus_begin_brake(moteus_motor_t* motor)
 {
-    if (motor == NULL) return HAL_ERROR;
+    if (!motor_is_registered(motor)) return HAL_ERROR;
     return send_brake(motor);
 }
 
 HAL_StatusTypeDef moteus_begin_query(moteus_motor_t* motor)
 {
-    if (motor == NULL) return HAL_ERROR;
+    if (!motor_is_registered(motor)) return HAL_ERROR;
     return send_query(motor);
 }
 
 HAL_StatusTypeDef moteus_begin_position(moteus_motor_t* motor,
                                          const moteus_position_cmd_t* cmd)
 {
-    if (motor == NULL || cmd == NULL) return HAL_ERROR;
+    if (!motor_is_registered(motor) || cmd == NULL) return HAL_ERROR;
     return send_position(motor, cmd);
 }
 
 HAL_StatusTypeDef moteus_begin_torque(moteus_motor_t* motor, float torque)
 {
-    if (motor == NULL) return HAL_ERROR;
+    if (!motor_is_registered(motor)) return HAL_ERROR;
     return send_torque(motor, torque);
 }
 
 HAL_StatusTypeDef moteus_begin_stay_within(moteus_motor_t* motor,
                                             const moteus_stay_within_cmd_t* cmd)
 {
-    if (motor == NULL || cmd == NULL) return HAL_ERROR;
+    if (!motor_is_registered(motor) || cmd == NULL) return HAL_ERROR;
     return send_stay_within(motor, cmd);
 }
 
 HAL_StatusTypeDef moteus_begin_vfoc(moteus_motor_t* motor,
                                      const moteus_vfoc_cmd_t* cmd)
 {
-    if (motor == NULL || cmd == NULL) return HAL_ERROR;
+    if (!motor_is_registered(motor) || cmd == NULL) return HAL_ERROR;
     return send_vfoc(motor, cmd);
 }
 
 HAL_StatusTypeDef moteus_begin_rezero(moteus_motor_t* motor, float position)
 {
-    if (motor == NULL) return HAL_ERROR;
+    if (!motor_is_registered(motor)) return HAL_ERROR;
     return send_rezero(motor, position);
 }
 
 HAL_StatusTypeDef moteus_begin_output_exact(moteus_motor_t* motor, float position)
 {
-    if (motor == NULL) return HAL_ERROR;
+    if (!motor_is_registered(motor)) return HAL_ERROR;
     return send_output_exact(motor, position);
 }
 
 HAL_StatusTypeDef moteus_begin_require_reindex(moteus_motor_t* motor)
 {
-    if (motor == NULL) return HAL_ERROR;
+    if (!motor_is_registered(motor)) return HAL_ERROR;
     return send_require_reindex(motor);
 }
 
 HAL_StatusTypeDef moteus_begin_recapture(moteus_motor_t* motor)
 {
-    if (motor == NULL) return HAL_ERROR;
+    if (!motor_is_registered(motor)) return HAL_ERROR;
     return send_recapture(motor);
 }
 
 HAL_StatusTypeDef moteus_begin_gpio(moteus_motor_t* motor,
                                      const moteus_gpio_cmd_t* cmd)
 {
-    if (motor == NULL || cmd == NULL) return HAL_ERROR;
+    if (!motor_is_registered(motor) || cmd == NULL) return HAL_ERROR;
     return send_gpio_write(motor, cmd);
 }
 
 HAL_StatusTypeDef moteus_begin_gpio_read(moteus_motor_t* motor)
 {
-    if (motor == NULL) return HAL_ERROR;
+    if (!motor_is_registered(motor)) return HAL_ERROR;
     return send_gpio_read(motor);
 }
 
 HAL_StatusTypeDef moteus_begin_diagnostic_write(moteus_motor_t* motor,
                                                  const moteus_diagnostic_cmd_t* cmd)
 {
-    if (motor == NULL || cmd == NULL) return HAL_ERROR;
+    if (!motor_is_registered(motor) || cmd == NULL) return HAL_ERROR;
     return send_diagnostic_write(motor, cmd);
 }
 
 HAL_StatusTypeDef moteus_begin_diagnostic_read(moteus_motor_t* motor,
                                                 uint8_t channel)
 {
-    if (motor == NULL) return HAL_ERROR;
+    if (!motor_is_registered(motor)) return HAL_ERROR;
     return send_diagnostic_read(motor, channel);
 }
 
 HAL_StatusTypeDef moteus_send_raw(moteus_motor_t* motor,
                                    const moteus_can_frame_t* frame)
 {
-    if (motor == NULL || frame == NULL) return HAL_ERROR;
+    if (!motor_is_registered(motor) || frame == NULL) return HAL_ERROR;
 
     motor->tx_count++;
     return moteus_can_transmit(motor->hfdcan, frame);
@@ -1064,7 +1074,7 @@ void moteus_process_rx(const FDCAN_RxHeaderTypeDef* header,
 
 bool moteus_poll(moteus_motor_t* motor)
 {
-    if (motor == NULL) return false;
+    if (!motor_is_registered(motor)) return false;
 
     if (motor->response_received) {
         motor->response_received = false;
@@ -1159,19 +1169,19 @@ const char* moteus_error_str(int error)
 
 int moteus_get_last_error(moteus_motor_t* motor)
 {
-    if (motor == NULL) return MOTEUS_ERR_INVALID_PARAM;
+    if (!motor_is_registered(motor)) return MOTEUS_ERR_INVALID_PARAM;
     return motor->last_error;
 }
 
 uint8_t moteus_get_last_fault(moteus_motor_t* motor)
 {
-    if (motor == NULL) return MOTEUS_FAULT_NONE;
+    if (!motor_is_registered(motor)) return MOTEUS_FAULT_NONE;
     return motor->last_fault;
 }
 
 void moteus_clear_error(moteus_motor_t* motor)
 {
-    if (motor == NULL) return;
+    if (!motor_is_registered(motor)) return;
     motor->last_error = MOTEUS_OK;
     motor->last_fault = MOTEUS_FAULT_NONE;
     motor->response_received = false;
@@ -1179,19 +1189,19 @@ void moteus_clear_error(moteus_motor_t* motor)
 
 void moteus_set_auto_recover(moteus_motor_t* motor, bool enable)
 {
-    if (motor == NULL) return;
+    if (!motor_is_registered(motor)) return;
     motor->auto_recover = enable;
 }
 
 bool moteus_get_auto_recover(moteus_motor_t* motor)
 {
-    if (motor == NULL) return false;
+    if (!motor_is_registered(motor)) return false;
     return motor->auto_recover;
 }
 
 const moteus_result_t* moteus_recover(moteus_motor_t* motor)
 {
-    if (motor == NULL) return NULL;
+    if (!motor_is_registered(motor)) return NULL;
 
     /* Send stop command to clear faults */
     const moteus_result_t* result = moteus_set_stop(motor);
@@ -1210,7 +1220,7 @@ const moteus_result_t* moteus_recover(moteus_motor_t* motor)
 
 int moteus_check_status(moteus_motor_t* motor)
 {
-    if (motor == NULL) return MOTEUS_ERR_INVALID_PARAM;
+    if (!motor_is_registered(motor)) return MOTEUS_ERR_INVALID_PARAM;
 
     /* Query motor state */
     const moteus_result_t* result = moteus_set_query(motor);
@@ -1242,7 +1252,7 @@ int moteus_check_status(moteus_motor_t* motor)
 
 bool moteus_is_error_state(moteus_motor_t* motor)
 {
-    if (motor == NULL) return true;
+    if (!motor_is_registered(motor)) return true;
     return (motor->result.mode == MOTEUS_MODE_FAULT ||
             motor->result.mode == MOTEUS_MODE_TIMEOUT);
 }

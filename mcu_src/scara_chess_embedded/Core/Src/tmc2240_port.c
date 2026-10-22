@@ -15,6 +15,7 @@ static bool exchange(uint8_t data[5]) {
     uint8_t rx[5];
     if (!bus || bus->Init.DataSize != SPI_DATASIZE_8BIT ||
         bus->Init.CLKPolarity != SPI_POLARITY_HIGH || bus->Init.CLKPhase != SPI_PHASE_2EDGE ||
+        bus->Init.FirstBit != SPI_FIRSTBIT_MSB ||
         HAL_SPI_GetState(bus) != HAL_SPI_STATE_READY) {
         last_error = HAL_ERROR;
         return false;
@@ -30,7 +31,7 @@ static bool exchange(uint8_t data[5]) {
     return true;
 }
 bool tmc2240_port_read(uint8_t reg, uint32_t *value) {
-    if (reg > 0x7f || !value) return false;
+    if (reg > 0x7f || !value) { last_error = HAL_ERROR; return false; }
     uint8_t first[5] = { reg, 0, 0, 0, 0 }, second[5] = { reg, 0, 0, 0, 0 };
     if (!exchange(first) || !exchange(second)) return false;
     *value = ((uint32_t)second[1] << 24) | ((uint32_t)second[2] << 16) |
@@ -38,14 +39,15 @@ bool tmc2240_port_read(uint8_t reg, uint32_t *value) {
     return true;
 }
 bool tmc2240_port_write(uint8_t reg, uint32_t value) {
-    if (reg > 0x7f) return false;
+    if (reg > 0x7f) { last_error = HAL_ERROR; return false; }
     uint8_t frame[5] = { reg | 0x80, value >> 24, value >> 16, value >> 8, value };
     return exchange(frame);
 }
 bool tmc2240_port_write_checked(uint8_t reg, uint32_t value, uint32_t mask) {
     uint32_t actual;
-    return tmc2240_port_write(reg, value) && tmc2240_port_read(reg, &actual) &&
-           (actual & mask) == (value & mask);
+    if (!tmc2240_port_write(reg, value) || !tmc2240_port_read(reg, &actual)) return false;
+    if ((actual & mask) != (value & mask)) { last_error = HAL_ERROR; return false; }
+    return true;
 }
 
 TMC2240BusType tmc2240_getBusType(uint16_t icID) { (void)icID; return IC_BUS_SPI; }

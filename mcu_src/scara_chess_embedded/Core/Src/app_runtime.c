@@ -1,12 +1,12 @@
 #include "app_runtime.h"
 #include "app_build.h"
-#include "scara.h"
 #include "host_protocol.h"
-#include "oled.h"
 #include "main.h"
+#include "oled.h"
+#include "scara.h"
 #include <math.h>
-#include <string.h>
 #include <stdio.h>
+#include <string.h>
 extern FDCAN_HandleTypeDef hfdcan1;
 extern SPI_HandleTypeDef hspi3;
 extern TIM_HandleTypeDef htim4;
@@ -14,27 +14,31 @@ volatile app_diagnostics_t app_diagnostics;
 static Scara_t arm;
 static hp_context_t host;
 static OledBank displays;
-static bool armed, ready;
+static bool armed, ready, bus_healthy;
 static uint32_t lease_started, lease_ms, stage, selected, active_axis;
 static hp_opcode_t active_op;
 static uint32_t stop_mask, stop_started;
-static uint32_t last_cycles, last_probe, last_display;
+static uint32_t last_cycles, last_tick_ms, last_probe, last_display;
 static unsigned display_cursor;
 static uint32_t display_dirty;
 static uint8_t tx_queue[8][64];
 static unsigned tx_head, tx_count;
 static void fail(motion_result_t reason);
-static uint32_t elapsed_us(uint32_t cycles) {
-    return cycles / (SystemCoreClock / 1000000U);
-}
+static uint32_t elapsed_us(uint32_t cycles) { return cycles / (SystemCoreClock / 1000000U); }
 static void telemetry(hp_reply_t *r) {
+    uint32_t now = HAL_GetTick();
     r->flags = (armed ? 1U : 0U) | (APP_DIAGNOSTIC ? 2U : 0U) |
                (arm.ef && arm.ef->position_valid ? 4U : 0U) |
                (arm.ef && arm.ef->magnet_on ? 8U : 0U) | (uint16_t)(stage << 4) |
                (uint16_t)(arm.sequence.stage << 8);
     r->detail = selected | ((uint32_t)arm.fault << 24);
-    r->value[0] = arm.joint[0] && arm.joint[0]->output_valid ? arm.joint[0]->output_rad : NAN;
-    r->value[1] = arm.joint[1] && arm.joint[1]->output_valid ? arm.joint[1]->output_rad : NAN;
+    for (unsigned i = 0; i < 2; ++i) {
+        QDDJoint_t *j = arm.joint[i];
+        r->value[i] = (selected & (COMPONENT_ENCODER0 << i)) && j && j->output_valid &&
+                              now - j->output_ms < j->config.feedback_timeout_ms
+                          ? j->output_rad
+                          : NAN;
+    }
     r->value[2] = arm.ef && arm.ef->position_valid ? arm.ef->absolute_height : NAN;
     r->value[3] = (float)qdd_feedback_age(arm.joint[0], HAL_GetTick());
     r->value[4] = (float)qdd_feedback_age(arm.joint[1], HAL_GetTick());
@@ -67,7 +71,8 @@ static void fail(motion_result_t reason) {
 }
 void app_emergency_halt(void) {
     /* Fatal CPU/HAL fault: stop autonomous STEP generation, keep loaded outputs.
-     * No interrupt-driven bus work is possible here. QDD watchdog is the fallback. */
+     * No interrupt-driven bus work is possible here. QDD watchdog is the
+     * fallback. */
     if (RCC->APB2ENR & RCC_APB2ENR_TIM1EN) {
         TIM1->CR1 &= ~TIM_CR1_CEN;
         TIM1->CCER &= ~TIM_CCER_CC1E;
@@ -138,8 +143,10 @@ static motion_result_t select_components(uint32_t mask) {
     if (armed || host.active_id)
         return MOTION_BUSY;
     if ((arm.ef && (arm.ef->enabled || arm.ef->magnet_on)) ||
-        (arm.joint[0] && (arm.joint[0]->holding || arm.joint[0]->stop_pending)) ||
-        (arm.joint[1] && (arm.joint[1]->holding || arm.joint[1]->stop_pending)))
+        (arm.joint[0] &&
+         (arm.joint[0]->holding || arm.joint[0]->is_busy || arm.joint[0]->stop_pending)) ||
+        (arm.joint[1] &&
+         (arm.joint[1]->holding || arm.joint[1]->is_busy || arm.joint[1]->stop_pending)))
         return MOTION_BUSY;
     selected = mask | COMPONENT_HOST;
     arm.selected = selected;
@@ -178,10 +185,9 @@ static motion_result_t select_components(uint32_t mask) {
     /* HAL/SPI success never asserts that an OLED is physically connected. */
     return MOTION_OK;
 }
-static bool selected_all(uint32_t mask) {
-    return (selected & mask) == mask;
-}
-static motion_result_t dispatch(void *user, const hp_command_t *c, hp_reply_t *r, bool *pending) {
+static bool selected_all(uint32_t mask) { return (selected & mask) == mask; }
+static motion_result_t dispatch_action(void *user, const hp_command_t *c, hp_reply_t *r,
+                                       bool *pending) {
     (void)user;
     uint32_t now = HAL_GetTick();
     telemetry(r);
@@ -207,8 +213,11 @@ static motion_result_t dispatch(void *user, const hp_command_t *c, hp_reply_t *r
         return MOTION_OK;
     }
     if (c->opcode == HP_PROBE) {
-        r->value[0] = arm.encoder[0].valid ? (float)arm.encoder[0].raw : NAN;
-        r->value[1] = arm.encoder[1].valid ? (float)arm.encoder[1].raw : NAN;
+        for (unsigned i = 0; i < 2; ++i)
+            r->value[i] = (selected & (COMPONENT_ENCODER0 << i)) && arm.encoder[i].valid &&
+                                  now - arm.encoder[i].sample_ms <= 20U
+                              ? (float)arm.encoder[i].raw
+                              : NAN;
         r->value[2] = (float)app_diagnostics.raw_inputs;
         r->value[3] = (float)app_diagnostics.stable_inputs;
         r->value[4] = (float)app_diagnostics.rotary_count;
@@ -248,6 +257,8 @@ static motion_result_t dispatch(void *user, const hp_command_t *c, hp_reply_t *r
     if (c->opcode == HP_RECOVER) {
         if (armed || host.active_id)
             return MOTION_BUSY;
+        if (!bus_healthy)
+            return MOTION_COMM;
         return scara_recover(&arm, now);
     }
     if (c->opcode == HP_REFERENCE) {
@@ -267,6 +278,8 @@ static motion_result_t dispatch(void *user, const hp_command_t *c, hp_reply_t *r
         }
         if (host.active_id && !armed)
             return MOTION_BUSY;
+        if (!bus_healthy)
+            return MOTION_COMM;
         if (arm.fault != MOTION_OK)
             return arm.fault;
         if (!host.boot_token || !arm.config.wiring_confirmed || !arm.config.stop_plan_confirmed)
@@ -342,7 +355,27 @@ static motion_result_t dispatch(void *user, const hp_command_t *c, hp_reply_t *r
     }
     return result;
 }
+static motion_result_t dispatch(void *user, const hp_command_t *c, hp_reply_t *r, bool *pending) {
+    motion_result_t result = dispatch_action(user, c, r, pending);
+    /* Replies describe the resulting state, including a failed partial start,
+     * recovery or homing invalidation. PROBE has its own six-value payload. */
+    hp_reply_t current = {0};
+    telemetry(&current);
+    r->flags = current.flags;
+    r->detail = current.detail;
+    if (c->opcode != HP_PROBE)
+        memcpy(r->value, current.value, sizeof(r->value));
+    return result;
+}
+static void check_bus_health(void) {
+    FDCAN_ProtocolStatusTypeDef ps;
+    bus_healthy = HAL_FDCAN_GetProtocolStatus(&hfdcan1, &ps) == HAL_OK && !ps.BusOff;
+    if (!bus_healthy && armed)
+        fail(MOTION_COMM);
+}
 static void poll_can(void) {
+    /* A queued host command must not actuate before a known bus fault is read. */
+    check_bus_health();
     const uint8_t lengths[] = {0, 1, 2, 3, 4, 5, 6, 7, 8, 12, 16, 20, 24, 32, 48, 64};
     for (unsigned fifo = 0; fifo < 2; ++fifo) {
         uint32_t which = fifo ? FDCAN_RX_FIFO1 : FDCAN_RX_FIFO0;
@@ -390,11 +423,7 @@ static void poll_can(void) {
             --tx_count;
         }
     }
-    FDCAN_ProtocolStatusTypeDef ps;
-    if (HAL_FDCAN_GetProtocolStatus(&hfdcan1, &ps) != HAL_OK || ps.BusOff) {
-        if (armed)
-            fail(MOTION_COMM);
-    }
+    check_bus_health();
 }
 static void inputs(uint32_t now) {
     static uint32_t candidate[7], since[7];
@@ -472,7 +501,8 @@ static void supervise(uint32_t now) {
         return;
     }
     for (unsigned i = 0; i < 2; ++i)
-        if (arm.joint[i] && arm.joint[i]->fault != MOTION_OK && arm.fault == MOTION_OK && armed) {
+        if ((selected & (COMPONENT_QDD0 << i)) && arm.joint[i] &&
+            arm.joint[i]->fault != MOTION_OK && arm.fault == MOTION_OK && armed) {
             fail(arm.joint[i]->fault);
             return;
         }
@@ -500,9 +530,12 @@ static void supervise(uint32_t now) {
                     now - j->output_ms >= j->config.feedback_timeout_ms ||
                     !isfinite(j->output_velocity_rad_s) ||
                     fabsf(j->output_velocity_rad_s) > j->config.velocity_tolerance_rad_s ||
-                    (j->motor && (j->motor->result.fault || j->motor->result.mode != expected ||
+                    (j->motor && (j->motor->last_error != MOTEUS_OK ||
+                                  (j->motor->result.valid_fields & MOTEUS_FEEDBACK_REQUIRED) !=
+                                      MOTEUS_FEEDBACK_REQUIRED ||
+                                  j->motor->result.fault || j->motor->result.mode != expected ||
                                   !isfinite(j->motor->result.velocity) ||
-                                  fabsf(j->motor->result.velocity) * 6.28318530718f /
+                                  fabs((double)j->motor->result.velocity) * 6.28318530718 /
                                           j->config.motor_rev_per_joint_rev >
                                       j->config.velocity_tolerance_rad_s)))
                     r = MOTION_BUSY;
@@ -552,13 +585,19 @@ void app_init(void) {
     else if (selection != MOTION_OK)
         arm.fault = selection;
     last_cycles = DWT->CYCCNT;
+    last_tick_ms = HAL_GetTick();
 }
 void app_tick(void) {
     uint32_t start = DWT->CYCCNT, now = HAL_GetTick(), gap = elapsed_us(start - last_cycles);
+    uint32_t started_ms = now, gap_ms = now - last_tick_ms;
     last_cycles = start;
+    last_tick_ms = now;
     if (gap > app_diagnostics.max_gap_us)
         app_diagnostics.max_gap_us = gap;
-    if (gap > 20000U) {
+    /* CYCCNT wraps about every 25 seconds at this clock. The slower tick keeps
+     * a long foreground stall from masquerading as a short cycle-count gap. */
+    bool overrun = gap > 20000U || gap_ms > 20U;
+    if (overrun) {
         ++app_diagnostics.loop_overruns;
         if (armed)
             fail(MOTION_TIMEOUT);
@@ -568,6 +607,13 @@ void app_tick(void) {
     now = HAL_GetTick();
     scara_tick(&arm, now);
     now = HAL_GetTick();
+    if (elapsed_us(DWT->CYCCNT - start) > 20000U || now - started_ms > 20U) {
+        if (!overrun)
+            ++app_diagnostics.loop_overruns;
+        overrun = true;
+        if (armed)
+            fail(MOTION_TIMEOUT);
+    }
     supervise(now);
     passive(now);
     app_diagnostics.selected = selected;
@@ -603,4 +649,10 @@ void app_tick(void) {
     uint32_t duration = elapsed_us(DWT->CYCCNT - start);
     if (duration > app_diagnostics.max_loop_us)
         app_diagnostics.max_loop_us = duration;
+    if (duration > 20000U || HAL_GetTick() - started_ms > 20U) {
+        if (!overrun)
+            ++app_diagnostics.loop_overruns;
+        if (armed)
+            fail(MOTION_TIMEOUT);
+    }
 }

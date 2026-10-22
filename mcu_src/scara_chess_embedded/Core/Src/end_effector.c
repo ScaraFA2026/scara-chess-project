@@ -21,7 +21,20 @@ static void output_pin(GPIO_TypeDef *port, uint16_t pin, GPIO_PinState level) {
 static bool pulse_rate_valid(const ef_config_t *c, uint32_t hz) {
     if (!hz || !c->timer_tick_hz || hz > c->timer_tick_hz / 2) return false;
     const uint32_t ticks = c->timer_tick_hz / hz;
-    return ticks >= 2 && ticks <= 65536;
+    const uint32_t microsteps = 256U >> ((c->tmc_chopconf >> 24) & 15U);
+    /* At least 1 us high and low, comfortably above tCLK+20 ns for the
+     * manufacturer's supported internal/external clock range. */
+    /* fFS <= fCLK/512; use the supported 8 MHz external-clock minimum and
+     * check the quantized timer frequency, which may exceed requested hz. */
+    return ticks >= 2 && ticks <= 65536 &&
+           (uint64_t)c->timer_tick_hz <= (uint64_t)15625U * microsteps * ticks &&
+           (uint64_t)(ticks / 2U) * 1000000U >= c->timer_tick_hz;
+}
+static bool home_steps(const ef_config_t *c, uint32_t *steps) {
+    double count = (double)c->home_search_mm * c->steps_per_mm;
+    if (!isfinite(count) || count < 1.0 || count > 65536.0) return false;
+    *steps = (uint32_t)floor(count); /* A search limit must never round upward. */
+    return true;
 }
 bool ef_distance_to_steps(float distance_mm, float steps_per_mm, uint32_t *steps) {
     if (!steps || !isfinite(distance_mm) || !isfinite(steps_per_mm) || steps_per_mm <= 0) return false;
@@ -43,27 +56,31 @@ EndEffector_t *end_effector_init(SPI_HandleTypeDef *spi, TIM_HandleTypeDef *tim,
 motion_result_t end_effector_configure(EndEffector_t *ef, const ef_config_t *c) {
     if (!ef || !c) return MOTION_INVALID;
     if (ef->phase != EF_IDLE || ef->enabled) return MOTION_BUSY;
+    ef->configured = ef->driver_ready = ef->position_valid = false;
+    ef->absolute_height = NAN; ef->result = MOTION_NOT_CONFIGURED;
     if (!c->valid || !c->tmc_valid || !c->stop_hold_confirmed) return MOTION_NOT_CONFIGURED;
     if (!isfinite(c->steps_per_mm) || c->steps_per_mm <= 0 || !isfinite(c->min_mm) ||
         !isfinite(c->max_mm) || c->max_mm <= c->min_mm || !pulse_rate_valid(c, c->pulse_hz) ||
         !interval_valid(c->move_timeout_ms) || !level_valid(c->positive_dir_level) ||
         !level_valid(c->enable_active_level) || c->tmc_global_scaler > 255 ||
-        (c->tmc_gconf & ~0x1ffffU) || (c->tmc_drv_conf & ~0x33U) ||
+        (c->tmc_gconf & ~0x1f7feU) || (c->tmc_drv_conf & ~0x33U) ||
         (c->tmc_ihold_irun & ~0x0f0f1f1fU) ||
         (c->tmc_global_scaler > 0 && c->tmc_global_scaler < 32) ||
         (c->tmc_gconf & TMC2240_DIRECT_MODE_MASK) ||
-        (c->tmc_chopconf & (TMC2240_DEDGE_MASK | TMC2240_DISS2G_MASK | TMC2240_DISS2VS_MASK)) ||
+        (c->tmc_chopconf & (0x00022000U | TMC2240_DEDGE_MASK | TMC2240_DISS2G_MASK | TMC2240_DISS2VS_MASK)) ||
         !(c->tmc_chopconf & TMC2240_TOFF_MASK) || ((c->tmc_chopconf >> 24) & 15) > 8)
         return MOTION_INVALID;
     /* TIM1's configured prescaler must agree with the declared timer tick. */
     uint32_t apb = HAL_RCC_GetPCLK2Freq();
     uint32_t timer_clock = (RCC->CFGR & RCC_CFGR_PPRE2) ? apb * 2U : apb;
-    if (timer_clock / (ef->htim->Init.Prescaler + 1U) != c->timer_tick_hz) return MOTION_INVALID;
+    if (ef->htim->Init.Prescaler > 65535U ||
+        timer_clock % (ef->htim->Init.Prescaler + 1U) ||
+        timer_clock / (ef->htim->Init.Prescaler + 1U) != c->timer_tick_hz) return MOTION_INVALID;
     if (c->homing_valid) {
         uint32_t steps;
         if (!isfinite(c->home_mm) || c->home_mm < c->min_mm || c->home_mm > c->max_mm ||
             !isfinite(c->home_search_mm) || c->home_search_mm <= 0 || c->home_search_mm > c->max_mm - c->min_mm ||
-            !ef_distance_to_steps(c->home_search_mm, c->steps_per_mm, &steps) || !steps ||
+            !home_steps(c, &steps) ||
             (c->home_direction != -1 && c->home_direction != 1) || !level_valid(c->hall_active_level) ||
             !pulse_rate_valid(c, c->home_pulse_hz) || !interval_valid(c->home_timeout_ms) ||
             !interval_valid(c->hall_debounce_ms) || c->hall_debounce_ms >= c->home_timeout_ms)
@@ -85,21 +102,26 @@ motion_result_t end_effector_probe(EndEffector_t *ef) {
 motion_result_t end_effector_prepare_driver(EndEffector_t *ef) {
     if (!ef || !ef->configured) return MOTION_NOT_CONFIGURED;
     if (ef->phase != EF_IDLE || ef->enabled) return MOTION_BUSY;
+    /* Any failed repeat attempt must invalidate the previous register proof. */
+    ef->driver_ready = ef->position_valid = false; ef->absolute_height = NAN;
+    ef->result = MOTION_NOT_CONFIGURED;
     motion_result_t p = end_effector_probe(ef);
-    if (p != MOTION_OK) return p;
+    if (p != MOTION_OK) return ef->result = p;
     const ef_config_t *c = &ef->config;
     const uint8_t reg[] = { TMC2240_GCONF, TMC2240_DRV_CONF, TMC2240_GLOBAL_SCALER, TMC2240_IHOLD_IRUN, TMC2240_CHOPCONF };
     const uint32_t value[] = { c->tmc_gconf, c->tmc_drv_conf, c->tmc_global_scaler, c->tmc_ihold_irun, c->tmc_chopconf };
-    const uint32_t mask[] = { 0x1ffff, 0x33, 0xff, 0x0f0f1f1f, 0xffffffff };
+    const uint32_t mask[] = { 0x1f7fe, 0x33, 0xff, 0x0f0f1f1f, 0xfffddfff };
     for (unsigned i = 0; i < 5; ++i) {
-        if (!tmc2240_port_write_checked(reg[i], value[i], mask[i])) return MOTION_COMM;
+        if (!tmc2240_port_write_checked(reg[i], value[i], mask[i])) return ef->result = MOTION_COMM;
     }
     uint32_t gstat;
     if (!tmc2240_port_read(TMC2240_GSTAT, &gstat) ||
-        !tmc2240_port_read(TMC2240_DRVSTATUS, &ef->driver_status)) return MOTION_COMM;
-    if ((gstat & 0x16U) || (ef->driver_status & 0x1e003000U)) return MOTION_DEVICE_FAULT;
+        !tmc2240_port_read(TMC2240_DRVSTATUS, &ef->driver_status)) return ef->result = MOTION_COMM;
+    if ((gstat & ~0x09U) || (ef->driver_status & 0x1e003000U)) return ef->result = MOTION_DEVICE_FAULT;
     /* Clear only documented reset flags after the register image has been read back. */
-    if (!tmc2240_port_write(TMC2240_GSTAT, gstat & 0x09U)) return MOTION_COMM;
+    if (!tmc2240_port_write(TMC2240_GSTAT, gstat & 0x09U) ||
+        !tmc2240_port_read(TMC2240_GSTAT, &gstat)) return ef->result = MOTION_COMM;
+    if (gstat) return ef->result = MOTION_DEVICE_FAULT;
     ef->driver_ready = true; ef->last_driver_check_ms = HAL_GetTick();
     ef->result = MOTION_UNHOMED;
     return MOTION_OK;
@@ -114,7 +136,8 @@ motion_result_t end_effector_preflight(const EndEffector_t *ef, float mm) {
     uint32_t pulses;
     if (!ef_distance_to_steps(mm - ef->absolute_height, ef->config.steps_per_mm, &pulses)) return MOTION_INVALID;
     float achieved = ef->absolute_height + copysignf((float)pulses / ef->config.steps_per_mm, mm - ef->absolute_height);
-    if (achieved < ef->config.min_mm || achieved > ef->config.max_mm) return MOTION_INVALID;
+    if (!isfinite(achieved) || (pulses && achieved == ef->absolute_height) ||
+        achieved < ef->config.min_mm || achieved > ef->config.max_mm) return MOTION_INVALID;
     const uint32_t period = ef->config.timer_tick_hz / ef->config.pulse_hz;
     double duration_ms = (double)pulses * period * 1000.0 / ef->config.timer_tick_hz;
     if (duration_ms + 2.0 >= ef->config.move_timeout_ms) return MOTION_INVALID;
@@ -160,9 +183,10 @@ motion_result_t end_effector_home(EndEffector_t *ef, uint32_t now) {
     if (ef->phase != EF_IDLE) return MOTION_BUSY;
     if (ef->result != MOTION_OK && ef->result != MOTION_UNHOMED) return ef->result;
     /* Do not declare a stuck/initially-active switch to be a measured reference. */
-    if (HAL_GPIO_ReadPin(J2_HALL_GPIO_Port, J2_HALL_Pin) == ef->config.hall_active_level) return MOTION_DEVICE_FAULT;
+    if (HAL_GPIO_ReadPin(J2_HALL_GPIO_Port, J2_HALL_Pin) == ef->config.hall_active_level)
+        return end_effector_stop(ef, MOTION_DEVICE_FAULT);
     uint32_t pulses;
-    if (!ef_distance_to_steps(ef->config.home_search_mm, ef->config.steps_per_mm, &pulses) || !pulses) return MOTION_INVALID;
+    if (!home_steps(&ef->config, &pulses)) return MOTION_INVALID;
     ef->position_valid = false; ef->absolute_height = NAN;
     return queue_burst(ef, pulses, ef->config.home_direction > 0, now, true);
 }
@@ -217,7 +241,8 @@ motion_result_t end_effector_tick(EndEffector_t *ef, uint32_t now) {
             ef->phase = EF_HOME_DEBOUNCE; ef->hall_since_ms = now;
         }
     }
-    if ((ef->phase == EF_SETUP || ef->phase == EF_HOME_SETUP) && (uint32_t)(now - ef->setup_ms) >= 1) {
+    /* Two tick transitions guarantee >=1 ms despite sub-ms tick quantization. */
+    if ((ef->phase == EF_SETUP || ef->phase == EF_HOME_SETUP) && (uint32_t)(now - ef->setup_ms) >= 2) {
         if (!start_timer(ef, home ? ef->config.home_pulse_hz : ef->config.pulse_hz))
             return end_effector_stop(ef, MOTION_DEVICE_FAULT);
         ef->phase = home ? EF_HOMING : EF_MOVING;
@@ -243,10 +268,8 @@ motion_result_t end_effector_recover(EndEffector_t *ef) {
     if (ef->phase != EF_IDLE) return MOTION_BUSY;
     /* Recovery never resets a loaded driver or removes holding current. */
     if (!ef->driver_ready) return MOTION_NOT_CONFIGURED;
-    uint32_t gstat;
-    if (end_effector_probe(ef) != MOTION_OK || !tmc2240_port_read(TMC2240_GSTAT, &gstat)) return MOTION_COMM;
-    if (gstat || !tmc2240_port_read(TMC2240_DRVSTATUS, &ef->driver_status) ||
-        (ef->driver_status & 0x1e003000U)) return MOTION_DEVICE_FAULT;
+    motion_result_t health = driver_health(ef, HAL_GetTick());
+    if (health != MOTION_OK) return end_effector_stop(ef, health);
     ef->last_driver_check_ms = HAL_GetTick();
     ef->position_valid = false; ef->absolute_height = NAN; ef->result = MOTION_UNHOMED;
     return MOTION_OK;

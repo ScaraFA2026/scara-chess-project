@@ -2,6 +2,8 @@
 #define INC_SCARA_H_
 #include "board_config.h"
 #define SCARA_ENCODER_POLL_MS 5U
+/* Moteus source 0/prefix 0 replies from node 6 use host command CAN ID 0x600. */
+#define BOARD_RESERVED_MOTEUS_ID 6U
 typedef struct {
     board_config_t config;
     QDDJoint_t *joint[2];
