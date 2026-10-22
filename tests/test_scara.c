@@ -47,12 +47,19 @@ EndEffector_t*end_effector_init(SPI_HandleTypeDef*s,TIM_HandleTypeDef*t,uint32_t
 motion_result_t end_effector_configure(EndEffector_t*e,const ef_config_t*c){e->config=*c;e->configured=c->valid;return c->valid?MOTION_OK:MOTION_NOT_CONFIGURED;}
 motion_result_t end_effector_configure_magnet(EndEffector_t*e,bool valid,GPIO_PinState p){(void)p;e->magnet_configured=valid;return valid?MOTION_OK:MOTION_NOT_CONFIGURED;}
 bool ef_distance_to_steps(float d,float scale,uint32_t*p){steps_calls++;double n=fabs((double)d)*scale;if(!isfinite(n)||scale<=0||n>65536)return false;*p=(uint32_t)floor(n+.5);return true;}
-motion_result_t end_effector_preflight(const EndEffector_t*e,float z){
-    if(!e->configured)return MOTION_NOT_CONFIGURED;if(!e->position_valid)return MOTION_UNHOMED;
-    if(!isfinite(z)||z<e->config.min_mm||z>e->config.max_mm)return MOTION_INVALID;
-    uint32_t p;if(!ef_distance_to_steps(z-e->absolute_height,e->config.steps_per_mm,&p))return MOTION_INVALID;
-    double duration=(double)p*(e->config.timer_tick_hz/e->config.pulse_hz)*1000/e->config.timer_tick_hz;
-    return duration+2>=e->config.move_timeout_ms?MOTION_INVALID:MOTION_OK;
+motion_result_t end_effector_preflight(const EndEffector_t *e, float z) {
+    if (!e->configured)
+        return MOTION_NOT_CONFIGURED;
+    if (!e->position_valid)
+        return MOTION_UNHOMED;
+    if (!isfinite(z) || z < e->config.min_mm || z > e->config.max_mm)
+        return MOTION_INVALID;
+    uint32_t p;
+    if (!ef_distance_to_steps(z - e->absolute_height, e->config.steps_per_mm, &p))
+        return MOTION_INVALID;
+    double duration = (double)p * (e->config.timer_tick_hz / e->config.pulse_hz) * 1000 /
+                      e->config.timer_tick_hz;
+    return duration + 2 >= e->config.move_timeout_ms ? MOTION_INVALID : MOTION_OK;
 }
 motion_result_t end_effector_start_z(EndEffector_t*e,float z,uint32_t ms){(void)e;(void)z;(void)ms;z_starts++;return MOTION_OK;}
 motion_result_t end_effector_stop(EndEffector_t*e,motion_result_t r){z_stops++;e->position_valid=false;e->result=r;return r;}
