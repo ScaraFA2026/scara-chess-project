@@ -78,7 +78,7 @@ void scara_init(Scara_t *s, const board_config_t *c) {
     GPIO_TypeDef *hall[] = {J0_HALL_GPIO_Port, J1_HALL_GPIO_Port};
     const uint16_t hp[] = {J0_HALL_Pin, J1_HALL_Pin};
     for (unsigned i = 0; i < 2; ++i) {
-        if (c->motor_id[i] && c->motor_id[i] <= 127 &&
+        if (c->motor_id[i] && c->motor_id[i] <= 127 && c->motor_id[i] != BOARD_RESERVED_MOTEUS_ID &&
             (i == 0 || c->motor_id[i] != c->motor_id[0])) {
             s->joint[i] = qdd_joint_init(&hfdcan1, c->motor_id[i], GPIOC, cs[i], hall[i], hp[i], 0);
             if (s->joint[i] && c->wiring_confirmed && c->stop_plan_confirmed)
@@ -144,8 +144,10 @@ void scara_tick(Scara_t *s, uint32_t now) {
 bool scara_clearance(Scara_t *s, float h) {
     /* The estimated height must actually reach clearance; never round a short
      * pulse move upward into success. Independent physical verification required. */
-    return s->ef && s->ef->position_valid && s->ef->phase == EF_IDLE &&
-           s->ef->result == MOTION_OK && isfinite(h) && s->ef->absolute_height >= h;
+    return s->ef && s->ef->configured && s->ef->driver_ready && s->ef->position_valid && s->ef->phase == EF_IDLE &&
+           s->ef->result == MOTION_OK && isfinite(h) && isfinite(s->ef->absolute_height) &&
+           (uint32_t)(HAL_GetTick() - s->ef->last_driver_check_ms) <= EF_DRIVER_MAX_AGE_MS &&
+           s->ef->absolute_height >= h;
 }
 motion_result_t scara_status(Scara_t *s, uint32_t now) {
     if (s->fault != MOTION_OK)
@@ -183,15 +185,17 @@ motion_result_t scara_move_xy(Scara_t *s, float a, float b, uint32_t now) {
     if (r != MOTION_OK)
         return r;
     r = qdd_start(s->joint[0], a, now);
-    if (r != MOTION_OK)
+    if (r != MOTION_OK) {
+        scara_stop(s, r);
         return r;
+    }
     r = qdd_start(s->joint[1], b, now);
     if (r != MOTION_OK)
         scara_stop(s, r); /* First joint may already have accepted. */
     return r;
 }
 void scara_stop(Scara_t *s, motion_result_t reason) {
-    s->fault = reason == MOTION_OK ? MOTION_DEVICE_FAULT : reason;
+    s->fault = reason == MOTION_OK || reason == MOTION_BUSY ? MOTION_DEVICE_FAULT : reason;
     for (unsigned i = 0; i < 2; ++i)
         if (s->joint[i] && (s->joint[i]->holding || s->joint[i]->is_busy))
             (void)qdd_stop(s->joint[i], HAL_GetTick());

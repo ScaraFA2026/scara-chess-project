@@ -18,11 +18,11 @@ def integer(text: str) -> int:
 def identity(parser) -> None:
     parser.add_argument("--session", type=integer, default=0, help="increasing session per boot; nonzero for actions")
     parser.add_argument("--id", type=integer, default=0, help="0 for STATUS; 1 for OPEN; increasing IDs for actions")
+    parser.add_argument("--boot-token", type=integer, default=0, help="current MCU boot token, required to encode or send every action")
 
 
 def sending(parser) -> None:
     parser.add_argument("--interface", help="existing Linux SocketCAN-FD interface; no configuration is changed")
-    parser.add_argument("--boot-token", type=integer, help="token observed in current MCU STATUS")
     parser.add_argument("--timeout", type=float, default=5.0, help="terminal-reply deadline in seconds")
     parser.add_argument("--retry-interval", type=float, default=0.2)
 
@@ -66,7 +66,7 @@ def main(argv=None) -> int:
             return 0
         if args.mode in ("encode", "send"):
             op = Opcode[args.command.upper().replace("-", "_")]
-            command = Command(op, args.session, args.id, args.arg, tuple(args.values))
+            command = Command(op, args.session, args.id, args.arg, tuple(args.values), args.boot_token)
         else:
             geometry = load_geometry(args.config)
             if args.mode in ("ik", "ik-move"):
@@ -75,23 +75,24 @@ def main(argv=None) -> int:
                     print(json.dumps({"frame": geometry["frame_name"], "joint0_rad": angles[0],
                                       "joint1_rad": angles[1], "endpoint_check_only": True}, allow_nan=False))
                     return 0
-                command = Command(Opcode.MOVE_XY, args.session, args.id, values=angles)
+                command = Command(Opcode.MOVE_XY, args.session, args.id, values=angles, boot_token=args.boot_token)
             else:
                 pick = solve(args.solver, geometry, *args.from_xy_mm, args.elbow)
                 place = solve(args.solver, geometry, *args.to_xy_mm, args.elbow)
                 command = Command(Opcode.PICK_PLACE, args.session, args.id,
-                                  values=(*pick, args.pick_z_mm, *place, args.place_z_mm))
+                                  values=(*pick, args.pick_z_mm, *place, args.place_z_mm), boot_token=args.boot_token)
         encoded = command.encode()
         if args.mode != "send" and not getattr(args, "send", False):
             print(json.dumps({"can_id": REQUEST_CAN_ID, "format": "standard CAN-FD BRS",
                               "command": command.opcode.name, "session": command.session,
-                              "id": command.command_id, "hex": encoded.hex(), "sent": False}))
+                              "id": command.command_id, "boot_token": command.boot_token,
+                              "hex": encoded.hex(), "sent": False}))
             return 0
         if not args.interface:
             raise ValueError("--interface is required for sending")
         transport = SocketCan(args.interface)
         try:
-            reply = transact(transport, command, boot_token=args.boot_token,
+            reply = transact(transport, command, boot_token=args.boot_token or None,
                              timeout=args.timeout, retry_interval=args.retry_interval,
                              on_reply=lambda r: print(json.dumps(r.as_dict(), allow_nan=False), flush=True))
         finally:

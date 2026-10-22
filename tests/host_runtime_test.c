@@ -15,6 +15,10 @@ static uint32_t fake_now;
 static unsigned actuator_calls, stop_calls, oled_mask_seen, rotary_start_calls, prepare_calls;
 static QDDJoint_t joints[2]; static EndEffector_t effector;
 static moteus_motor_t motors[2];
+static bool rx_pending;
+static uint8_t rx_packet[64];
+static uint32_t bus_off, service_delay_ms;
+static HAL_StatusTypeDef bus_status_result;
 uint32_t HAL_GetTick(void){return fake_now;}
 GPIO_PinState HAL_GPIO_ReadPin(GPIO_TypeDef*p,uint16_t pin){(void)p;(void)pin;return GPIO_PIN_RESET;}
 HAL_StatusTypeDef HAL_TIM_Encoder_Start(TIM_HandleTypeDef*t,uint32_t c){(void)t;(void)c;++rotary_start_calls;return HAL_OK;}
@@ -27,11 +31,16 @@ HAL_StatusTypeDef HAL_FDCAN_ConfigRxFifoOverwrite(FDCAN_HandleTypeDef*a,uint32_t
 HAL_StatusTypeDef HAL_FDCAN_ConfigTxDelayCompensation(FDCAN_HandleTypeDef*a,uint32_t b,uint32_t c){(void)a;(void)b;(void)c;return HAL_OK;}
 HAL_StatusTypeDef HAL_FDCAN_EnableTxDelayCompensation(FDCAN_HandleTypeDef*a){(void)a;return HAL_OK;}
 HAL_StatusTypeDef HAL_FDCAN_Start(FDCAN_HandleTypeDef*a){(void)a;return HAL_OK;}
-uint32_t HAL_FDCAN_GetRxFifoFillLevel(FDCAN_HandleTypeDef*a,uint32_t b){(void)a;(void)b;return 0;}
-HAL_StatusTypeDef HAL_FDCAN_GetRxMessage(FDCAN_HandleTypeDef*a,uint32_t b,FDCAN_RxHeaderTypeDef*c,uint8_t*d){(void)a;(void)b;(void)c;(void)d;return HAL_ERROR;}
+uint32_t HAL_FDCAN_GetRxFifoFillLevel(FDCAN_HandleTypeDef*a,uint32_t b){(void)a;return b==FDCAN_RX_FIFO1&&rx_pending?1U:0U;}
+HAL_StatusTypeDef HAL_FDCAN_GetRxMessage(FDCAN_HandleTypeDef*a,uint32_t b,FDCAN_RxHeaderTypeDef*c,uint8_t*d){
+    (void)a;assert(b==FDCAN_RX_FIFO1&&rx_pending);rx_pending=false;
+    *c=(FDCAN_RxHeaderTypeDef){.Identifier=HP_REQUEST_CAN_ID,.IdType=FDCAN_STANDARD_ID,
+        .RxFrameType=FDCAN_DATA_FRAME,.FDFormat=FDCAN_FD_CAN,.DataLength=FDCAN_DLC_BYTES_64};
+    memcpy(d,rx_packet,64);return HAL_OK;
+}
 uint32_t HAL_FDCAN_GetTxFifoFreeLevel(FDCAN_HandleTypeDef*a){(void)a;return 0;}
 HAL_StatusTypeDef HAL_FDCAN_AddMessageToTxFifoQ(FDCAN_HandleTypeDef*a,FDCAN_TxHeaderTypeDef*b,uint8_t*c){(void)a;(void)b;(void)c;return HAL_OK;}
-HAL_StatusTypeDef HAL_FDCAN_GetProtocolStatus(FDCAN_HandleTypeDef*a,FDCAN_ProtocolStatusTypeDef*b){(void)a;b->BusOff=0;return HAL_OK;}
+HAL_StatusTypeDef HAL_FDCAN_GetProtocolStatus(FDCAN_HandleTypeDef*a,FDCAN_ProtocolStatusTypeDef*b){(void)a;b->BusOff=bus_off;return bus_status_result;}
 void moteus_process_rx(const FDCAN_RxHeaderTypeDef*a,const uint8_t*b,uint32_t c){(void)a;(void)b;(void)c;}
 OledStatus oled_init_mask(OledBank*b,const OledConfig*c,uint8_t m){(void)c;b->ready=true;b->selected_mask=m;oled_mask_seen=m;return OLED_OK;}
 OledStatus oled_text(OledBank*b,OledId i,uint16_t x,uint16_t y,const char*s){(void)b;(void)i;(void)x;(void)y;(void)s;return OLED_OK;}
@@ -39,7 +48,7 @@ OledStatus oled_clear(OledBank*b,OledId i){(void)b;(void)i;return OLED_OK;}
 OledStatus oled_refresh_row(OledBank*b,OledId i,uint8_t r){(void)b;(void)i;(void)r;return OLED_OK;}
 void board_config_load(board_config_t*c){memset(c,0,sizeof(*c));}
 void scara_init(Scara_t*s,const board_config_t*c){memset(s,0,sizeof(*s));s->config=*c;}
-void scara_tick(Scara_t*s,uint32_t now){(void)s;(void)now;}
+void scara_tick(Scara_t*s,uint32_t now){(void)s;(void)now;fake_now+=service_delay_ms;}
 void scara_stop(Scara_t*s,motion_result_t reason){
     ++stop_calls;s->fault=reason;
     for(unsigned i=0;i<2;++i)if(s->joint[i]&&(s->joint[i]->holding||s->joint[i]->is_busy)){
@@ -57,14 +66,15 @@ motion_result_t qdd_status(const QDDJoint_t*j,uint32_t n){(void)n;if(!j)return M
 motion_result_t qdd_start(QDDJoint_t*j,float x,uint32_t n){(void)x;(void)n;++actuator_calls;j->is_busy=true;j->holding=true;return MOTION_OK;}
 motion_result_t end_effector_probe(EndEffector_t*e){(void)e;return MOTION_OK;}
 motion_result_t end_effector_prepare_driver(EndEffector_t*e){++prepare_calls;e->driver_ready=true;return MOTION_OK;}
-motion_result_t end_effector_home(EndEffector_t*e,uint32_t n){(void)n;++actuator_calls;e->result=MOTION_BUSY;return MOTION_OK;}
+motion_result_t end_effector_home(EndEffector_t*e,uint32_t n){(void)n;++actuator_calls;e->position_valid=false;e->result=MOTION_BUSY;return MOTION_OK;}
 motion_result_t end_effector_start_z(EndEffector_t*e,float z,uint32_t n){(void)z;(void)n;++actuator_calls;e->result=MOTION_BUSY;return MOTION_OK;}
 motion_result_t end_effector_set_magnet(EndEffector_t*e,bool on){++actuator_calls;e->magnet_on=on;return MOTION_OK;}
 motion_result_t sequence_start(scara_sequence_t*s,const float t[6],uint32_t n){(void)s;(void)t;(void)n;++actuator_calls;return MOTION_OK;}
 motion_result_t sequence_tick(scara_sequence_t*s,uint32_t n){(void)n;return s->result;}
 
 static hp_reply_t issue(hp_opcode_t op,uint32_t id,uint32_t arg) {
-    hp_command_t c={.opcode=op,.session=10,.id=id,.arg=arg,.value={0.1f,0.2f,1,0.3f,0.4f,2}};
+    hp_command_t c={.opcode=op,.session=10,.id=id,.boot_token=op==HP_STATUS?0:host.boot_token,
+        .arg=arg,.value={0.1f,0.2f,1,0.3f,0.4f,2}};
     uint8_t f[64];hp_reply_t r;
     assert(hp_encode_command(&c,f));assert(hp_receive(&host,f,64,dispatch,NULL,&r));return r;
 }
@@ -74,12 +84,14 @@ static void fixture(void) {
     memset(&displays,0,sizeof(displays));memset((void*)&app_diagnostics,0,sizeof(app_diagnostics));
     armed=false;ready=false;stage=selected=active_axis=stop_mask=stop_started=0;active_op=0;
     tx_head=tx_count=0;actuator_calls=stop_calls=oled_mask_seen=rotary_start_calls=prepare_calls=0;fake_now=100;
+    rx_pending=false;bus_off=service_delay_ms=0;bus_status_result=HAL_OK;bus_healthy=true;
+    last_tick_ms=fake_now;last_cycles=0;fake_dwt.CYCCNT=0;
     hp_init(&host,99);arm.joint[0]=&joints[0];arm.joint[1]=&joints[1];arm.ef=&effector;
     for(unsigned i=0;i<2;++i){
         joints[i].configured=true;joints[i].config.feedback_timeout_ms=100;joints[i].config.velocity_tolerance_rad_s=0.01f;
         joints[i].motor=&motors[i];joints[i].config.stop_policy=QDD_STOP_COAST;
         joints[i].config.motor_rev_per_joint_rev=1;joints[i].output_valid=true;joints[i].output_ms=fake_now;
-        motors[i].result.mode=MOTEUS_MODE_STOPPED;
+        motors[i].result.mode=MOTEUS_MODE_STOPPED;motors[i].result.valid_fields=MOTEUS_FEEDBACK_REQUIRED;
     }
     effector.configured=true;effector.result=MOTION_OK;effector.position_valid=true;effector.absolute_height=100;
     hp_reply_t r=issue(HP_OPEN_SESSION,1,99);assert(r.phase==HP_COMPLETE);
@@ -138,6 +150,10 @@ int main(void) {
     motors[0].result.mode=MOTEUS_MODE_STOPPED;motors[0].result.velocity=NAN;supervise(fake_now);assert(host.active_id==6);
     motors[0].result.velocity=1;supervise(fake_now);assert(host.active_id==6);
     motors[0].result.velocity=0;
+    motors[0].last_error=MOTEUS_ERR_INVALID_FRAME;supervise(fake_now);assert(host.active_id==6);
+    motors[0].last_error=MOTEUS_OK;motors[0].result.valid_fields=0;
+    supervise(fake_now);assert(host.active_id==6);
+    motors[0].result.valid_fields=MOTEUS_FEEDBACK_REQUIRED;
     supervise(fake_now);assert(!host.active_id);
     r=issue(HP_STOP,6,0);assert(r.phase==HP_COMPLETE&&r.result==MOTION_OK&&stop_calls==1);
     r=issue(HP_MOVE_JOINT,4,1);assert(r.result==MOTION_BUSY&&actuator_calls==1);
@@ -200,6 +216,55 @@ int main(void) {
         joints[axis].holding=joints[axis].is_busy=joints[axis].stop_pending=false;
         r=issue(HP_PREPARE_Z,3,0);assert(r.result==MOTION_OK&&prepare_calls==1&&!actuator_calls);
     }
-    printf("runtime %s: selection isolation, gating, lease, duplicate/STOP lifecycle passed\n",APP_DIAGNOSTIC?"diagnostic":"production");
+    // Fresh telemetry must reflect the result, not the state before dispatch.
+    fixture();arm.fault=MOTION_TIMEOUT;r=issue(HP_RECOVER,2,0);
+    assert(r.result==MOTION_OK&&(r.detail>>24)==MOTION_OK);
+    selected=COMPONENT_Z|COMPONENT_HALL2|COMPONENT_HOST;arm.selected=selected;stage=2;
+    arm.config.wiring_confirmed=arm.config.stop_plan_confirmed=true;effector.driver_ready=true;
+    r=issue(HP_ARM,3,1000);assert(r.result==MOTION_OK);
+    r=issue(HP_HOME_Z,4,0);assert(r.phase==HP_ACCEPTED&&!(r.flags&4U)&&!effector.position_valid);
+    // Old/unselected observations must not appear as current host measurements.
+    fixture();selected=COMPONENT_ENCODER0|COMPONENT_HOST;joints[0].output_rad=0.25f;
+    r=issue(HP_STATUS,0,0);assert(r.value[0]==0.25f);
+    fake_now+=100;r=issue(HP_STATUS,0,0);assert(isnan(r.value[0]));
+    joints[0].output_ms=fake_now;selected=COMPONENT_HOST;
+    r=issue(HP_STATUS,0,0);assert(isnan(r.value[0]));
+    selected=COMPONENT_ENCODER0|COMPONENT_HOST;arm.encoder[0].valid=true;
+    arm.encoder[0].raw=1234;arm.encoder[0].sample_ms=fake_now;
+    r=issue(HP_PROBE,2,0);assert(r.value[0]==1234);
+    fake_now+=21;r=issue(HP_PROBE,3,0);assert(isnan(r.value[0]));
+    // A failed, unselected QDD must not prevent an independent magnet test.
+    fixture();selected=COMPONENT_MAGNET|COMPONENT_HOST;stage=2;
+    arm.config.wiring_confirmed=arm.config.stop_plan_confirmed=true;
+    joints[0].fault=MOTION_DEVICE_FAULT;r=issue(HP_ARM,2,1000);assert(r.result==MOTION_OK);
+    supervise(fake_now);assert(armed&&arm.fault==MOTION_OK);
+    selected|=COMPONENT_QDD0;supervise(fake_now);assert(!armed&&arm.fault==MOTION_DEVICE_FAULT);
+    // Actual FIFO dispatch checks bus-off/status failure before a queued magnet request.
+    for(unsigned failure=0;failure<2;++failure){
+        fixture();selected=COMPONENT_MAGNET|COMPONENT_HOST;stage=2;
+        arm.config.wiring_confirmed=arm.config.stop_plan_confirmed=true;
+        r=issue(HP_ARM,2,1000);assert(r.result==MOTION_OK);
+        hp_command_t c={.opcode=HP_MAGNET,.session=10,.id=3,.boot_token=99,.arg=1};
+        assert(hp_encode_command(&c,rx_packet));rx_pending=true;
+        if(failure)bus_status_result=HAL_ERROR;else bus_off=1;
+        poll_can();assert(!rx_pending&&!armed&&!actuator_calls&&!effector.magnet_on);
+        assert(arm.fault==MOTION_COMM);
+        r=issue(HP_RECOVER,4,0);assert(r.result==MOTION_COMM);
+        r=issue(HP_ARM,5,1000);assert(r.result==MOTION_COMM&&!armed);
+    }
+    // A long gap hidden by CYCCNT wrap still faults, as does a slow service
+    // iteration before a ready-to-complete action can be reported successful.
+    for(unsigned during=0;during<2;++during){
+        fixture();selected=COMPONENT_Z|COMPONENT_HOST;arm.selected=selected;stage=2;
+        arm.config.wiring_confirmed=arm.config.stop_plan_confirmed=true;
+        r=issue(HP_ARM,2,60000);assert(r.result==MOTION_OK);
+        r=issue(HP_MOVE_Z,3,0);assert(r.phase==HP_ACCEPTED);
+        effector.result=MOTION_OK;
+        if(during)service_delay_ms=21;else fake_now+=26000;
+        app_tick();assert(!armed&&!host.active_id&&arm.fault==MOTION_TIMEOUT);
+        r=issue(HP_MOVE_Z,3,0);assert(r.phase==HP_COMPLETE&&r.result==MOTION_TIMEOUT);
+        assert(app_diagnostics.loop_overruns==1);
+    }
+    printf("runtime %s: selection, telemetry, CAN fault ordering, lease/STOP and timing passed\n",APP_DIAGNOSTIC?"diagnostic":"production");
     return 0;
 }

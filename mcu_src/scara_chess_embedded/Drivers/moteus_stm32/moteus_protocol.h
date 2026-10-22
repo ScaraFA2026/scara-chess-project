@@ -81,14 +81,13 @@ static inline bool moteus_is_reply_requested(uint32_t can_id)
 /* ============================================================================
  * Multiplex Protocol Opcodes
  *
- * Format: 0bTTNNNNNN
- *   TT: Type (00=int8, 01=int16, 10=int32, 11=float)
- *   NNNNNN: Number of registers (0 = special, 1-63 = count)
+ * Low nibble: type in bits 3..2 (int8/int16/int32/float), count in bits 1..0.
+ * A zero embedded count is followed by a varuint count, then varuint address.
  *
  * Write opcodes: 0x00-0x0F (write N registers starting at next byte)
  * Read opcodes:  0x10-0x1F (read N registers starting at next byte)
  * Reply opcodes: 0x20-0x2F (reply with N register values)
- * Error/NOP:     0x50 (NOP), 0x51-0x5F (errors)
+ * Errors:       0x30/0x31 (write/read); NOP: 0x50
  * ============================================================================ */
 
 /* Write registers (n = count 1-3 in LSBs, n=4+ needs varuint) */
@@ -210,18 +209,16 @@ static inline bool moteus_frame_add_byte(moteus_frame_builder_t* fb, uint8_t byt
  *
  * Moteus uses varint encoding for register addresses:
  * - For reg < 0x80: single byte
- * - For reg >= 0x80: two bytes (0x80 | low7, high7)
+ * - Larger uint16 addresses require two or three bytes.
  */
 static inline bool moteus_frame_add_register(moteus_frame_builder_t* fb, uint16_t reg)
 {
-    if (reg < 0x80) {
-        return moteus_frame_add_byte(fb, (uint8_t)reg);
-    } else {
-        if (fb->pos + 2 > 64) { fb->overflow = true; return false; }
-        fb->data[fb->pos++] = 0x80 | (reg & 0x7F);
-        fb->data[fb->pos++] = (reg >> 7) & 0x7F;
-        return true;
-    }
+    do {
+        uint8_t byte = (uint8_t)(reg & 0x7fU);
+        reg >>= 7;
+        if (!moteus_frame_add_byte(fb, byte | (reg ? 0x80U : 0U))) return false;
+    } while (reg);
+    return true;
 }
 
 /**

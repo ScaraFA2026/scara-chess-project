@@ -27,7 +27,7 @@ def main():
         ('sequence', ['-I'+core+'/Inc'], ['tests/test_sequence.c', core+'/Src/scara_fsm.c']),
         ('scara', ['-Itests/runtime_stubs', '-I'+core+'/Inc', '-I'+drivers+'/moteus_stm32'], ['tests/test_scara.c', core+'/Src/scara_fsm.c']),
         ('oled', ['-Itests/oled_stubs', '-I'+drivers+'/oled/include', '-I'+drivers+'/oled/u8g2',
-                  '-DU8X8_WITH_USER_PTR', '-DU8G2_16BIT='],
+                  '-DU8X8_WITH_USER_PTR=', '-DU8G2_16BIT='],
          ['tests/test_oled.c', 'tests/oled_stubs/unused_u8g2_helpers.c', drivers+'/oled/src/oled.c'] +
          [str(p.relative_to(root)) for p in sorted((root/drivers/'oled/u8g2').glob('*.c'))]),
     ]

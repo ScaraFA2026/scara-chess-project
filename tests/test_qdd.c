@@ -3,6 +3,7 @@
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
+#include <float.h>
 #include "qdd_joint.h"
 static uint32_t ticks, transmissions;
 static HAL_StatusTypeDef tx_result;
@@ -20,13 +21,18 @@ static size_t sample(uint8_t *data, uint8_t mode, float pos, float vel, uint8_t 
     data[13]=0x21; data[14]=15; data[15]=fault;
     return 16;
 }
-static void receive(QDDJoint_t *j, uint32_t now, uint8_t mode, float output_rad, uint8_t fault)
+static void publish(QDDJoint_t *j, uint32_t now, uint8_t mode, float output_rad, uint8_t fault)
 {
     ticks=now; uint8_t bytes[64];
-    float rev = j->config.motor_zero_rev + j->config.direction * output_rad * j->config.motor_rev_per_joint_rev / 6.283185307179586f;
+    float rev = (float)((double)j->config.motor_zero_rev + (double)j->config.direction * output_rad *
+                      j->config.motor_rev_per_joint_rev / 6.283185307179586);
     FDCAN_RxHeaderTypeDef h={.Identifier=(uint32_t)j->motor->id<<8};
     size_t n=sample(bytes,mode,rev,0,fault);
     moteus_process_rx(&h,bytes,(uint32_t)n);
+}
+static void receive(QDDJoint_t *j, uint32_t now, uint8_t mode, float output_rad, uint8_t fault)
+{
+    publish(j,now,mode,output_rad,fault);
     qdd_set_output_feedback(j,output_rad,now,true);
     qdd_tick(j,now);
 }
@@ -97,6 +103,30 @@ static void test_protocol(void)
     moteus_frame_builder_t fb; moteus_frame_init(&fb);
     for(unsigned i=0;i<64;++i) assert(moteus_frame_add_byte(&fb,0));
     assert(!moteus_frame_add_byte(&fb,0) && fb.overflow && fb.pos==64);
+    moteus_frame_init(&fb); moteus_frame_add_register(&fb,UINT16_MAX);
+    assert(fb.pos==3 && fb.data[0]==0xff && fb.data[1]==0xff && fb.data[2]==3);
+
+    moteus_gpio_result_t gpio={.aux1=11,.aux2=12};
+    uint8_t embedded[]={0x29,0x70,0x22,0x5c,1,2}; /* GPIO-looking bytes inside INT32. */
+    assert(moteus_parse_gpio_response(embedded,sizeof embedded,&gpio)!=0 && gpio.aux1==11);
+    uint8_t gpio_extended[]={0x20,2,0x5c,0xff,0x80,0x50};
+    assert(moteus_parse_gpio_response(gpio_extended,sizeof gpio_extended,&gpio)==0);
+    assert(gpio.aux1==0xff && gpio.aux2==0x80);
+    gpio_extended[5]=0x51;
+    assert(moteus_parse_gpio_response(gpio_extended,sizeof gpio_extended,&gpio)!=0);
+    moteus_analog_result_t analog={.aux1={123}};
+    assert(moteus_parse_analog_response(garbage,sizeof garbage,&analog)!=0 && analog.aux1[0]==123);
+    uint8_t adc[]={0x2d,0x60,0,0,0,0,0x50};
+    moteus_encode_value(.25f,1,MOTEUS_RES_FLOAT,adc+2);
+    assert(moteus_parse_analog_response(adc,5,&analog)!=0 && analog.aux1[0]==123);
+    assert(moteus_parse_analog_response(adc,sizeof adc,&analog)==0 && analog.aux1[0]==.25f);
+    assert(isnan(analog.aux1[1]) && isnan(analog.aux2[0]));
+    uint8_t adc_duplicate[12];memcpy(adc_duplicate,adc,6);memcpy(adc_duplicate+6,adc,6);
+    assert(moteus_parse_analog_response(adc_duplicate,sizeof adc_duplicate,&analog)!=0);
+    moteus_diagnostic_result_t diagnostic={.channel=7,.len=1,.data={99}};
+    uint8_t diag[]={MOTEUS_OP_SERVER_TO_CLIENT,1,3,0};
+    assert(moteus_parse_diagnostic_response(diag,sizeof diag,&diagnostic)!=0);
+    assert(diagnostic.channel==7 && diagnostic.len==1 && diagnostic.data[0]==99);
 }
 static void test_joint(void)
 {
@@ -165,7 +195,13 @@ static void test_joint(void)
     qdd_set_reference_valid(j,true); assert(qdd_start(j,0,670)==MOTION_OK);
     qdd_tick(j,731); assert(j->fault==MOTION_STALE);
     receive(j,740,0,.25f,0); assert(qdd_recover(j,740)==MOTION_OK);
+    moteus_motor_t *dead=j->motor;
     qdd_joint_destroy(j);
+    tx=transmissions;
+    assert(moteus_begin_query(dead)==HAL_ERROR && moteus_begin_stop(dead)==HAL_ERROR);
+    assert(moteus_get_last_error(dead)==MOTEUS_ERR_INVALID_PARAM && transmissions==tx);
+    moteus_motor_t foreign={0};
+    assert(moteus_begin_query(&foreign)==HAL_ERROR && transmissions==tx);
     for(unsigned i=0;i<10;++i) { j=qdd_joint_init(&bus,1,NULL,0,NULL,0,1); assert(j); qdd_joint_destroy(j); }
     j=qdd_joint_init(&bus,1,NULL,0,NULL,0,1); c=configuration(); c.stop_policy=QDD_STOP_BRAKE;
     assert(qdd_configure(j,&c)==0); tx=transmissions;
@@ -175,4 +211,95 @@ static void test_joint(void)
     assert(transmissions==tx+1 && moteus_get_dest_id(last_frame.id)==1 && other->motor->tx_count==0);
     qdd_joint_destroy(other); qdd_joint_destroy(j);
 }
-int main(void) { test_protocol(); test_joint(); puts("QDD/protocol tests passed"); return 0; }
+static void test_rx_order_stop_and_conversion(void)
+{
+    FDCAN_HandleTypeDef bus={0};
+    QDDJoint_t *j=qdd_joint_init(&bus,1,NULL,0,NULL,0,0);
+    qdd_config_t c=configuration();
+    assert(qdd_configure(j,&c)==MOTION_OK);
+    receive(j,10,MOTEUS_MODE_STOPPED,0,0);qdd_set_reference_valid(j,true);
+    unsigned tx=transmissions;
+    /* Actual runtime receives motor frames before dispatching host commands. */
+    publish(j,20,MOTEUS_MODE_POSITION,1.5f,0);
+    assert(qdd_start(j,0,20)==MOTION_INVALID && transmissions==tx);
+    publish(j,21,MOTEUS_MODE_STOPPED,0,0);
+    assert(qdd_feedback_age(j,21)==0 && qdd_preflight(j,0,21)==MOTION_OK);
+    qdd_tick(j,21);
+    assert(qdd_configure(j,&j->config)==MOTION_OK); /* aliased input is supported */
+    qdd_set_reference_valid(j,true);
+    assert(qdd_preflight(j,0,21)==MOTION_STALE); /* pre-configuration sample excluded */
+    publish(j,22,MOTEUS_MODE_STOPPED,0,0);
+    assert(qdd_start(j,.25f,22)==MOTION_OK);
+    receive(j,23,MOTEUS_MODE_POSITION,0,0);
+    assert(qdd_stop(j,24)==MOTION_OK && j->stop_pending);
+    tx=transmissions;uint32_t stop_time=j->stop_started_ms,stop_rx=j->stop_rx_count;
+    assert(qdd_stop(j,25)==MOTION_OK && transmissions==tx && j->stop_pending);
+    assert(j->stop_started_ms==stop_time && j->stop_rx_count==stop_rx);
+    qdd_set_reference_valid(j,true);assert(!j->calibrated);
+    receive(j,84,MOTEUS_MODE_STOPPED,0,0); /* exactly at deadline: too late */
+    assert(j->fault==MOTION_TIMEOUT && !j->stop_pending && !j->stop_acknowledged);
+    assert(qdd_recover(j,84)==MOTION_OK);
+    receive(j,85,MOTEUS_MODE_STOPPED,0,0);qdd_set_reference_valid(j,true);
+    assert(qdd_start(j,0,85)==MOTION_OK);
+    qdd_set_reference_valid(j,false);
+    assert(j->fault==MOTION_UNHOMED && !j->is_busy && !j->holding && j->stop_pending);
+    receive(j,86,MOTEUS_MODE_STOPPED,0,0);assert(qdd_recover(j,86)==MOTION_OK);
+    qdd_joint_destroy(j);
+
+    j=qdd_joint_init(&bus,1,NULL,0,NULL,0,0);c.stop_policy=QDD_STOP_HOLD;
+    assert(qdd_configure(j,&c)==MOTION_OK);
+    receive(j,100,MOTEUS_MODE_STOPPED,0,0);qdd_set_reference_valid(j,true);
+    assert(qdd_start(j,.5f,100)==MOTION_OK);
+    qdd_set_reference_valid(j,true);assert(j->calibrated); /* no active reference mutation */
+    receive(j,110,MOTEUS_MODE_POSITION,.1f,0);
+    publish(j,115,MOTEUS_MODE_POSITION,.2f,0); /* latest sample not ticked */
+    assert(qdd_stop(j,115)==MOTION_OK && j->holding && j->stop_pending);
+    assert(fabsf(j->target_rad-.2f)<1e-6f);
+    assert(fabsf(written(MOTEUS_REG_POSITION)-(1-.2f*2/6.283185307179586f))<1e-6f);
+    tx=transmissions;assert(qdd_stop(j,120)==MOTION_OK && transmissions==tx && j->stop_started_ms==115);
+    receive(j,121,MOTEUS_MODE_POSITION,.2f,0);assert(j->stop_acknowledged);
+    assert(qdd_recover(j,121)==MOTION_BUSY); /* holding torque is never silently released */
+    publish(j,122,MOTEUS_MODE_STOPPED,.2f,0);qdd_tick(j,132);
+    assert(qdd_recover(j,132)==MOTION_OK);qdd_joint_destroy(j);
+
+    j=qdd_joint_init(&bus,1,NULL,0,NULL,0,0);c=configuration();
+    assert(qdd_configure(j,&c)==MOTION_OK);
+    receive(j,150,MOTEUS_MODE_STOPPED,0,0);qdd_set_reference_valid(j,true);
+    assert(qdd_start(j,.1f,150)==MOTION_OK);
+    publish(j,151,MOTEUS_MODE_POSITION,0,0);qdd_tick(j,151); /* no new external sample */
+    assert(j->controller_position_seen);
+    receive(j,152,MOTEUS_MODE_STOPPED,0,0);
+    assert(j->fault==MOTION_DEVICE_FAULT && !j->holding);
+    receive(j,153,MOTEUS_MODE_STOPPED,0,0);assert(qdd_recover(j,153)==MOTION_OK);
+    qdd_joint_destroy(j);
+
+    j=qdd_joint_init(&bus,1,NULL,0,NULL,0,0);c=configuration();
+    qdd_config_t bad=c;bad.motor_zero_rev=1e20f;
+    assert(qdd_configure(j,&bad)==MOTION_NOT_CONFIGURED); /* float loses the whole joint interval */
+    bad=c;bad.motor_rev_per_joint_rev=FLT_TRUE_MIN;
+    assert(qdd_configure(j,&bad)==MOTION_NOT_CONFIGURED); /* rate underflows to zero */
+    bad=c;bad.motor_rev_per_joint_rev=FLT_MAX;bad.motor_zero_rev=FLT_MAX*.9f;
+    bad.min_rad=-1;bad.max_rad=-.5f;
+    assert(qdd_configure(j,&bad)==MOTION_NOT_CONFIGURED); /* direction-aware wire overflow */
+    c.motor_zero_rev=0;c.motor_rev_per_joint_rev=FLT_MAX/2;c.direction=1;c.min_rad=-4;c.max_rad=4;
+    assert(qdd_configure(j,&c)==MOTION_OK);
+    receive(j,200,MOTEUS_MODE_STOPPED,3,0);qdd_set_reference_valid(j,true);
+    assert(isfinite(j->measured_rad) && fabsf(j->measured_rad-3)<1e-6f);
+    assert(qdd_preflight(j,3,200)==MOTION_OK); /* finite final result despite float intermediate overflow */
+    qdd_joint_destroy(j);
+
+    j=qdd_joint_init(&bus,1,NULL,0,NULL,0,0);c=configuration();c.stop_policy=QDD_STOP_HOLD;
+    assert(qdd_configure(j,&c)==MOTION_OK);
+    receive(j,UINT32_MAX-5,MOTEUS_MODE_STOPPED,0,0);qdd_set_reference_valid(j,true);
+    assert(qdd_start(j,.1f,UINT32_MAX-5)==MOTION_OK);
+    receive(j,2,MOTEUS_MODE_POSITION,0,0);assert(qdd_feedback_age(j,3)==1);
+    assert(qdd_stop(j,3)==MOTION_OK);
+    receive(j,4,MOTEUS_MODE_POSITION,0,0);assert(j->stop_acknowledged && j->holding);
+    ticks=13;FDCAN_RxHeaderTypeDef h={.Identifier=0x100};uint8_t broken[]={0x2c,4,0};
+    moteus_process_rx(&h,broken,sizeof broken);tx=transmissions;qdd_tick(j,13);
+    assert(j->fault==MOTION_COMM && !j->holding && !j->is_busy);
+    assert(transmissions==tx+1 && last_frame.data[0]>=0x10); /* query, no hold renewal */
+    receive(j,14,MOTEUS_MODE_STOPPED,0,0);assert(qdd_recover(j,14)==MOTION_OK);
+    qdd_joint_destroy(j);
+}
+int main(void) { test_protocol(); test_joint(); test_rx_order_stop_and_conversion(); puts("QDD/protocol tests passed"); return 0; }

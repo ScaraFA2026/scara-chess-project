@@ -22,7 +22,11 @@ def load_geometry(path: str | Path) -> dict:
         raise ValueError("frame_name is unset")
     for name in GEOMETRY_FIELDS:
         value = config.get(name)
-        if isinstance(value, bool) or not isinstance(value, (float, int)) or not math.isfinite(value):
+        try:
+            finite = not isinstance(value, bool) and isinstance(value, (float, int)) and math.isfinite(value)
+        except OverflowError:
+            finite = False
+        if not finite:
             raise ValueError(f"{name} is unset or invalid; supply measured geometry/limits and explicit frame values")
     return config
 
@@ -36,6 +40,8 @@ def solve(solver: str | Path, geometry: dict, x_mm: float, y_mm: float, elbow: s
     if completed.returncode:
         raise ValueError(f"IK rejected target: {completed.stderr.strip()}")
     result = json.loads(completed.stdout)
+    if not isinstance(result, dict) or "joint0_rad" not in result or "joint1_rad" not in result:
+        raise ValueError("IK solver returned an invalid result object")
     values = (result["joint0_rad"], result["joint1_rad"])
     if any(isinstance(v, bool) or not isinstance(v, (float, int)) or not math.isfinite(v) for v in values):
         raise ValueError("IK solver returned invalid joint angles")

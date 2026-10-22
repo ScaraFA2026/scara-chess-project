@@ -9,8 +9,9 @@ bool valid(const Geometry &g) {
         g.frame_x_mm,g.frame_y_mm,g.frame_yaw_rad,g.joint0_min_rad,g.joint0_max_rad,
         g.joint1_min_rad,g.joint1_max_rad,g.min_singularity_sine};
     for (double x : v) if (!std::isfinite(x)) return false;
+    const double second = std::hypot(g.link1_mm + g.tool_x_mm, g.tool_y_mm);
     return g.link0_mm > 0 && g.link1_mm > 0 &&
-        std::hypot(g.link1_mm + g.tool_x_mm, g.tool_y_mm) > 0 &&
+        std::isfinite(second) && second > 0 &&
         g.joint0_min_rad < g.joint0_max_rad && g.joint1_min_rad < g.joint1_max_rad &&
         g.min_singularity_sine > 0 && g.min_singularity_sine < 1;
 }
@@ -78,6 +79,15 @@ Error inverse(const Geometry &g, Point point, int elbow_sign, Angles &q) {
     if (!equivalent_within(base,g.joint0_min_rad,g.joint0_max_rad,candidate.joint0_rad) ||
         !equivalent_within(effective_elbow-phase,g.joint1_min_rad,g.joint1_max_rad,candidate.joint1_rad))
         return Error::joint_limit;
+    // Large equivalent turns may lose the intended phase in floating point.
+    // Check the resulting endpoint in scaled robot coordinates before claiming
+    // success; no arbitrary physical limit is imposed on configured geometry.
+    const double a = candidate.joint0_rad;
+    const double b = a + candidate.joint1_rad + phase;
+    const double dx = l0*std::cos(a) + l1*std::cos(b) - x/scale;
+    const double dy = l0*std::sin(a) + l1*std::sin(b) - y/scale;
+    const double residual = std::hypot(dx,dy);
+    if (!std::isfinite(residual) || residual > 1e-10) return Error::invalid;
     q = candidate;
     return Error::none;
 }

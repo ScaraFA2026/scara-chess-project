@@ -18,12 +18,13 @@ static uint32_t now=100;
 static unsigned preflight_calls,starts[2],stops[2],z_starts,z_stops,magnet_calls,steps_calls;
 static unsigned sensor_samples,driver_services,driver_probes,fast_ticks;
 static unsigned feedback_updates[2];
+static unsigned allocations;
 static uint32_t sample_delay_ms;
 static motion_result_t preflight_result[2],start_result[2],status_result[2];
 static bool sample_valid=true;
 uint32_t HAL_GetTick(void){return now;}
 static unsigned index_of(const QDDJoint_t*j){assert(j==&joints[0]||j==&joints[1]);return j==&joints[1];}
-QDDJoint_t*qdd_joint_init(FDCAN_HandleTypeDef*b,uint32_t id,GPIO_TypeDef*e,uint16_t ep,GPIO_TypeDef*h,uint16_t hp,uint8_t ratio){(void)b;(void)e;(void)ep;(void)h;(void)hp;(void)ratio;return id&&id<=2?&joints[id-1]:NULL;}
+QDDJoint_t*qdd_joint_init(FDCAN_HandleTypeDef*b,uint32_t id,GPIO_TypeDef*e,uint16_t ep,GPIO_TypeDef*h,uint16_t hp,uint8_t ratio){(void)b;(void)e;(void)ep;(void)h;(void)hp;(void)ratio;allocations++;return id&&id<=2?&joints[id-1]:NULL;}
 motion_result_t qdd_configure(QDDJoint_t*j,const qdd_config_t*c){j->config=*c;j->configured=c->confirmed;return c->confirmed?MOTION_OK:MOTION_NOT_CONFIGURED;}
 motion_result_t qdd_preflight(const QDDJoint_t*j,float rad,uint32_t ms){(void)ms;preflight_calls++;return isfinite(rad)?preflight_result[index_of(j)]:MOTION_INVALID;}
 motion_result_t qdd_start(QDDJoint_t*j,float rad,uint32_t ms){(void)rad;(void)ms;unsigned i=index_of(j);assert(preflight_calls>=2);starts[i]++;if(start_result[i]!=MOTION_OK)return start_result[i];j->is_busy=true;j->holding=true;return MOTION_OK;}
@@ -69,10 +70,11 @@ static void fixture(Scara_t*s){
     memset(start_result,0,sizeof(start_result));memset(status_result,0,sizeof(status_result));
     preflight_calls=z_starts=z_stops=magnet_calls=steps_calls=0;sample_valid=true;now=100;
     sensor_samples=driver_services=driver_probes=fast_ticks=0;
-    memset(feedback_updates,0,sizeof(feedback_updates));sample_delay_ms=0;
+    memset(feedback_updates,0,sizeof(feedback_updates));sample_delay_ms=0;allocations=0;
     s->selected=COMPONENT_ARM;s->config.sequence=(sequence_config_t){true,50,1,1,1000000};
     s->ef=&effector;effector.configured=effector.driver_ready=effector.position_valid=effector.enabled=true;
     effector.magnet_configured=true;effector.absolute_height=50;effector.result=MOTION_OK;
+    effector.last_driver_check_ms=now;
     effector.config=(ef_config_t){.valid=true,.steps_per_mm=1000,.min_mm=0,.max_mm=100,.timer_tick_hz=1000000,.pulse_hz=1000,.move_timeout_ms=200000};
     for(unsigned i=0;i<2;i++){
         s->joint[i]=&joints[i];joints[i].motor=&motors[i];joints[i].configured=true;joints[i].output_valid=true;
@@ -93,6 +95,10 @@ int main(void){
     Scara_t s;fixture(&s);
     board_config_t unset={0};scara_init(&s,&unset);
     assert(!s.joint[0]&&!s.joint[1]&&z_starts==0&&magnet_calls==0);
+    fixture(&s);unset.motor_id[0]=BOARD_RESERVED_MOTEUS_ID;unset.motor_id[1]=2;scara_init(&s,&unset);
+    assert(!s.joint[0]&&s.joint[1]==&joints[1]&&allocations==1&&s.fault==MOTION_OK);
+    fixture(&s);unset.motor_id[0]=1;unset.motor_id[1]=BOARD_RESERVED_MOTEUS_ID;scara_init(&s,&unset);
+    assert(s.joint[0]==&joints[0]&&!s.joint[1]&&allocations==1&&s.fault==MOTION_OK);
     fixture(&s);s.selected&=~(COMPONENT_MAGNET|COMPONENT_HALL2);effector.magnet_configured=false;
     assert(scara_move_xy(&s,.1f,.2f,now)==MOTION_OK&&starts[0]==1&&starts[1]==1&&preflight_calls==2);
     fixture(&s);preflight_result[1]=MOTION_INVALID;
@@ -100,9 +106,17 @@ int main(void){
     fixture(&s);start_result[1]=MOTION_COMM;effector.magnet_on=true;
     assert(scara_move_xy(&s,.1f,.2f,now)==MOTION_COMM&&starts[0]==1&&starts[1]==1&&stops[0]==1&&z_stops==1);
     assert(s.fault==MOTION_COMM&&!effector.position_valid&&effector.magnet_on&&magnet_calls==0);
+    fixture(&s);start_result[0]=MOTION_COMM;joints[1].holding=true;
+    assert(scara_move_xy(&s,.1f,.2f,now)==MOTION_COMM&&starts[1]==0&&stops[1]==1&&s.fault==MOTION_COMM);
     fixture(&s);effector.absolute_height=49.999f;
     assert(scara_move_xy(&s,.1f,.2f,now)==MOTION_UNHOMED&&starts[0]==0);
     fixture(&s);effector.position_valid=false;
+    assert(scara_move_xy(&s,.1f,.2f,now)==MOTION_UNHOMED&&starts[0]==0);
+    fixture(&s);effector.last_driver_check_ms=now-EF_DRIVER_MAX_AGE_MS-1;
+    assert(scara_move_xy(&s,.1f,.2f,now)==MOTION_UNHOMED&&starts[0]==0);
+    fixture(&s);effector.driver_ready=false;
+    assert(scara_move_xy(&s,.1f,.2f,now)==MOTION_UNHOMED&&starts[0]==0);
+    fixture(&s);effector.absolute_height=INFINITY;
     assert(scara_move_xy(&s,.1f,.2f,now)==MOTION_UNHOMED&&starts[0]==0);
     fixture(&s);s.selected&=~COMPONENT_ENCODER1;
     assert(scara_move_xy(&s,.1f,.2f,now)==MOTION_NOT_CONFIGURED&&starts[0]==0);
@@ -132,7 +146,7 @@ int main(void){
     fixture(&s);status_result[0]=MOTION_DEVICE_FAULT;
     assert(scara_reference(&s,0,now)==MOTION_DEVICE_FAULT&&!joints[0].calibrated);
     fixture(&s);s.selected&=~COMPONENT_QDD0;assert(scara_reference(&s,0,now)==MOTION_UNHOMED);
-    fixture(&s);sample_valid=false;run_tick(&s);
+    fixture(&s);effector.last_driver_check_ms=now-EF_DRIVER_POLL_MS;sample_valid=false;run_tick(&s);
     assert(!joints[0].output_valid&&joints[1].output_valid&&sensor_samples==1&&driver_services==0);
     run_tick(&s);
     assert(!joints[0].output_valid&&!joints[1].output_valid);
@@ -153,7 +167,7 @@ int main(void){
 
     /* Fast round-robin loops must preserve a usable velocity until a new,
      * separately timed sample arrives. Each axis has an independent deadline. */
-    fixture(&s);
+    fixture(&s);effector.last_driver_check_ms=now-EF_DRIVER_POLL_MS;
     for(unsigned i=0;i<20;i++)run_tick(&s);
     assert(sensor_samples==2&&driver_services==1&&feedback_updates[0]==1&&feedback_updates[1]==1);
     now=104;for(unsigned i=0;i<20;i++)run_tick(&s);

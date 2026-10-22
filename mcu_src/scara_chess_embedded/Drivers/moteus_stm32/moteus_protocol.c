@@ -1067,7 +1067,7 @@ int moteus_parse_diagnostic_response(const uint8_t* data,
                                      size_t len,
                                      moteus_diagnostic_result_t* result)
 {
-    if (data == NULL || result == NULL || len < 3) {
+    if (data == NULL || result == NULL || len < 3 || len > 64) {
         return MOTEUS_ERR_INVALID_PARAM;
     }
 
@@ -1076,14 +1076,15 @@ int moteus_parse_diagnostic_response(const uint8_t* data,
         return MOTEUS_ERR_INVALID_FRAME;
     }
 
-    result->channel = data[1];
-    result->len = data[2];
-
-    if (result->len > 60 || (size_t)result->len + 3U > len) {
+    uint8_t payload_len = data[2];
+    if (payload_len > 60 || (size_t)payload_len + 3U > len) {
         return MOTEUS_ERR_INVALID_FRAME;
     }
-
-    memcpy(result->data, &data[3], result->len);
+    for (size_t i = (size_t)payload_len + 3U; i < len; ++i)
+        if (data[i] != MOTEUS_OP_NOP) return MOTEUS_ERR_INVALID_FRAME;
+    result->channel = data[1];
+    result->len = payload_len;
+    memcpy(result->data, &data[3], payload_len);
 
     return MOTEUS_OK;
 }
@@ -1092,78 +1093,78 @@ int moteus_parse_gpio_response(const uint8_t* data,
                                size_t len,
                                moteus_gpio_result_t* result)
 {
-    if (data == NULL || result == NULL || len < 4) {
+    if (data == NULL || result == NULL || len == 0 || len > 64) {
         return MOTEUS_ERR_INVALID_PARAM;
     }
-
-    /* Look for reply opcode with 2 INT8 values */
+    moteus_result_t validated;
+    if (moteus_parse_response(data, len, &validated) != MOTEUS_OK) return MOTEUS_ERR_INVALID_FRAME;
+    moteus_gpio_result_t parsed = {0};
+    unsigned seen = 0;
     size_t pos = 0;
     while (pos < len) {
-        uint8_t opcode = data[pos++];
-
-        if ((opcode & 0xFC) == 0x20) {
-            /* INT8 reply */
-            uint8_t count = opcode & 0x03;
-            if (count == 0) count = opcode & 0x0F;
-            if (pos >= len) break;
-
-            uint8_t start_reg = data[pos++];
-            if (start_reg == MOTEUS_REG_Q_AUX1_GPIO_STATUS && count >= 2) {
-                if (pos + 2 <= len) {
-                    result->aux1 = data[pos++];
-                    result->aux2 = data[pos++];
-                    return MOTEUS_OK;
-                }
+        uint8_t op = data[pos++];
+        if (op == MOTEUS_OP_NOP) continue;
+        uint32_t count = op & 3, reg;
+        if (count == 0 && !read_varuint(data, len, &pos, &count)) return MOTEUS_ERR_INVALID_FRAME;
+        if (!read_varuint(data, len, &pos, &reg)) return MOTEUS_ERR_INVALID_FRAME;
+        moteus_resolution_t res = (moteus_resolution_t)(((op >> 2) & 3) + 1);
+        size_t width = moteus_resolution_size(res);
+        for (uint32_t i = 0; i < count; ++i, ++reg, pos += width) {
+            if (reg == MOTEUS_REG_Q_AUX1_GPIO_STATUS || reg == MOTEUS_REG_Q_AUX2_GPIO_STATUS) {
+                unsigned bit = 1U << (reg - MOTEUS_REG_Q_AUX1_GPIO_STATUS);
+                if (res != MOTEUS_RES_INT8 || (seen & bit)) return MOTEUS_ERR_INVALID_FRAME;
+                if (bit == 1) parsed.aux1 = data[pos];
+                else parsed.aux2 = data[pos];
+                seen |= bit;
             }
         }
     }
-
-    return MOTEUS_ERR_INVALID_FRAME;
+    if (seen != 3) return MOTEUS_ERR_INVALID_FRAME;
+    *result = parsed;
+    return MOTEUS_OK;
 }
 
 int moteus_parse_analog_response(const uint8_t* data,
                                  size_t len,
                                  moteus_analog_result_t* result)
 {
-    if (data == NULL || result == NULL || len < 3) {
+    if (data == NULL || result == NULL || len == 0 || len > 64) {
         return MOTEUS_ERR_INVALID_PARAM;
     }
-
-    /* Initialize to NaN */
+    moteus_result_t validated;
+    if (moteus_parse_response(data, len, &validated) != MOTEUS_OK) return MOTEUS_ERR_INVALID_FRAME;
+    moteus_analog_result_t parsed;
     for (int i = 0; i < 5; i++) {
-        result->aux1[i] = NAN;
-        result->aux2[i] = NAN;
+        parsed.aux1[i] = NAN;
+        parsed.aux2[i] = NAN;
     }
-
+    unsigned seen = 0;
     size_t pos = 0;
     while (pos < len) {
-        uint8_t opcode = data[pos++];
-
-        /* Check for float reply opcode (0x2C-0x2F) */
-        if ((opcode & 0xFC) == 0x2C) {
-            uint8_t count = opcode & 0x03;
-            if (count == 0 && pos < len) {
-                count = data[pos++];  /* Extended count */
-            }
-            if (pos >= len) break;
-
-            uint8_t start_reg = data[pos++];
-
-            /* Read float values */
-            for (uint8_t i = 0; i < count && pos + 4 <= len; i++) {
-                uint8_t reg = start_reg + i;
-                float value = moteus_decode_value(&data[pos], 1.0f, MOTEUS_RES_FLOAT);
-                pos += 4;
-
-                /* Store based on register */
-                if (reg >= MOTEUS_REG_Q_AUX1_ANALOG_IN1 && reg <= MOTEUS_REG_Q_AUX1_ANALOG_IN5) {
-                    result->aux1[reg - MOTEUS_REG_Q_AUX1_ANALOG_IN1] = value;
-                } else if (reg >= MOTEUS_REG_Q_AUX2_ANALOG_IN1 && reg <= MOTEUS_REG_Q_AUX2_ANALOG_IN5) {
-                    result->aux2[reg - MOTEUS_REG_Q_AUX2_ANALOG_IN1] = value;
-                }
-            }
+        uint8_t op = data[pos++];
+        if (op == MOTEUS_OP_NOP) continue;
+        uint32_t count = op & 3, reg;
+        if (count == 0 && !read_varuint(data, len, &pos, &count)) return MOTEUS_ERR_INVALID_FRAME;
+        if (!read_varuint(data, len, &pos, &reg)) return MOTEUS_ERR_INVALID_FRAME;
+        moteus_resolution_t res = (moteus_resolution_t)(((op >> 2) & 3) + 1);
+        size_t width = moteus_resolution_size(res);
+        for (uint32_t i = 0; i < count; ++i, ++reg, pos += width) {
+            unsigned index;
+            if (reg >= MOTEUS_REG_Q_AUX1_ANALOG_IN1 && reg <= MOTEUS_REG_Q_AUX1_ANALOG_IN5)
+                index = reg - MOTEUS_REG_Q_AUX1_ANALOG_IN1;
+            else if (reg >= MOTEUS_REG_Q_AUX2_ANALOG_IN1 && reg <= MOTEUS_REG_Q_AUX2_ANALOG_IN5)
+                index = 5 + reg - MOTEUS_REG_Q_AUX2_ANALOG_IN1;
+            else continue;
+            unsigned bit = 1U << index;
+            if (res != MOTEUS_RES_FLOAT || (seen & bit)) return MOTEUS_ERR_INVALID_FRAME;
+            float value = moteus_decode_value(data + pos, 1.0f, res);
+            if (!isfinite(value)) return MOTEUS_ERR_INVALID_FRAME;
+            if (index < 5) parsed.aux1[index] = value;
+            else parsed.aux2[index - 5] = value;
+            seen |= bit;
         }
     }
-
+    if (!seen) return MOTEUS_ERR_INVALID_FRAME;
+    *result = parsed;
     return MOTEUS_OK;
 }

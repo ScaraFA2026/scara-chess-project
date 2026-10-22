@@ -29,42 +29,54 @@ static bool calibration_valid(const as5048a_calibration_t *c) {
         c->max_joint_rev <= c->min_joint_rev || c->max_joint_rev - c->min_joint_rev >= 1.0f ||
         c->zero_joint_rev < c->min_joint_rev - 1.0f || c->zero_joint_rev > c->max_joint_rev + 1.0f ||
         c->lut_count > AS5048A_LUT_MAX || c->lut_count == 1) return false;
+    /* The published float coordinate must retain the sensor's raw resolution. */
+    const float coordinates[] = {c->zero_joint_rev, c->min_joint_rev, c->max_joint_rev};
+    for (unsigned i = 0; i < 3; ++i) {
+        float magnitude = fabsf(coordinates[i]);
+        if (nextafterf(magnitude, INFINITY) - magnitude > 1.0f / 16384.0f) return false;
+    }
     if (c->lut_count) {
         if (c->lut_raw[0] != 0 || c->lut_raw[c->lut_count - 1] != 16384 ||
             c->lut_correction_rev[0] != c->lut_correction_rev[c->lut_count - 1]) return false;
         for (unsigned i = 0; i < c->lut_count; ++i) {
             if (!isfinite(c->lut_correction_rev[i])) return false;
             if (i && (c->lut_raw[i] <= c->lut_raw[i - 1] ||
-                (float)c->lut_raw[i] / 16384 + c->lut_correction_rev[i] <=
-                (float)c->lut_raw[i - 1] / 16384 + c->lut_correction_rev[i - 1])) return false;
+                (double)c->lut_raw[i] / 16384 + ((double)c->lut_correction_rev[i] - c->lut_correction_rev[0]) <=
+                (double)c->lut_raw[i - 1] / 16384 + ((double)c->lut_correction_rev[i - 1] - c->lut_correction_rev[0]))) return false;
         }
     }
     return true;
 }
-static float corrected(const as5048a_calibration_t *c, uint16_t raw) {
-    float out = (float)raw / 16384;
+static double corrected(const as5048a_calibration_t *c, uint16_t raw) {
+    double out = (double)raw / 16384;
     for (unsigned i = 1; i < c->lut_count; ++i) {
         if (raw <= c->lut_raw[i]) {
-            float t = (float)(raw - c->lut_raw[i - 1]) / (c->lut_raw[i] - c->lut_raw[i - 1]);
-            out += c->lut_correction_rev[i - 1] + t * (c->lut_correction_rev[i] - c->lut_correction_rev[i - 1]);
+            double t = (double)(raw - c->lut_raw[i - 1]) / (c->lut_raw[i] - c->lut_raw[i - 1]);
+            /* A constant LUT offset cancels against zero_raw. Remove it before
+             * interpolation so it cannot erase the 14-bit angle resolution. */
+            out += ((double)c->lut_correction_rev[i - 1] - c->lut_correction_rev[0]) +
+                   t * ((double)c->lut_correction_rev[i] - c->lut_correction_rev[i - 1]);
             break;
         }
     }
     return out;
 }
 motion_result_t as5048a_map(const as5048a_calibration_t *c, uint16_t raw, float *joint) {
-    if (!joint || raw >= 16384) return MOTION_INVALID;
+    if (!joint) return MOTION_INVALID;
     *joint = NAN;
+    if (raw >= 16384) return MOTION_INVALID;
     if (!calibration_valid(c)) return MOTION_NOT_CONFIGURED;
-    float v = c->zero_joint_rev + c->direction * (corrected(c, raw) - corrected(c, c->zero_raw));
+    double v = c->zero_joint_rev + c->direction * (corrected(c, raw) - corrected(c, c->zero_raw));
     /* Select the only full-turn branch inside the explicitly calibrated interval. */
-    v += ceilf(c->min_joint_rev - v);
+    v += ceil(c->min_joint_rev - v);
     if (!isfinite(v) || v < c->min_joint_rev || v > c->max_joint_rev) return MOTION_INVALID;
     *joint = v; return MOTION_OK;
 }
 motion_result_t as5048a_configure(as5048a_t *s, const as5048a_calibration_t *c) {
     if (!s || !c) return MOTION_INVALID;
-    if (!calibration_valid(c)) return MOTION_NOT_CONFIGURED;
+    s->mapped_valid = false; s->joint_rev = NAN;
+    /* Do not retain an old mapping after a rejected replacement calibration. */
+    if (!calibration_valid(c)) { s->calibration.valid = false; return MOTION_NOT_CONFIGURED; }
     s->calibration = *c; s->mapped_valid = false; s->joint_rev = NAN;
     return MOTION_OK;
 }

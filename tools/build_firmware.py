@@ -4,6 +4,7 @@ import concurrent.futures
 import datetime
 import hashlib
 import json
+import os
 import pathlib
 import shutil
 import subprocess
@@ -25,17 +26,31 @@ def main():
     out = args.out.resolve()
     if out == root or root in out.parents:
         parser.error('Build output must be outside the checkout')
-    if not 0 <= args.diagnostic_mask <= 0x3ffff:
-        parser.error('Diagnostic mask must fit the supported component mask')
     out.mkdir(parents=True, exist_ok=True)
+    manifest_path = out / 'build.json'
+    # A failed invocation must never leave the previous build's success marker.
+    manifest_path.write_text(json.dumps({'passed': False, 'status': 'incomplete',
+                                        'source': str(root)}, indent=2))
     for name in ['scara.elf', 'scara.hex', 'scara.map']:
         (out / name).unlink(missing_ok=True)
+    def invalid(message):
+        manifest_path.write_text(json.dumps({'passed': False, 'status': 'failed',
+                                            'source': str(root), 'error': message}, indent=2))
+        parser.error(message)
+    if not 0 <= args.diagnostic_mask <= 0x3ffff:
+        invalid('Diagnostic mask must fit the supported component mask')
+    if not project.is_dir():
+        invalid('STM32 project missing from --source')
+    if args.hardware_config and not args.hardware_config.is_file():
+        invalid('--hardware-config must name an existing header')
     def tool(name):
-        result = str(args.toolchain / ('arm-none-eabi-' + name)) if args.toolchain else shutil.which('arm-none-eabi-' + name)
+        executable = 'arm-none-eabi-' + name + ('.exe' if os.name == 'nt' else '')
+        candidate = str(args.toolchain / executable) if args.toolchain else executable
+        result = shutil.which(candidate)
         if not result:
-            parser.error('arm-none-eabi-gcc missing; use --toolchain path/to/bin')
+            invalid(candidate + ' missing; use --toolchain path/to/bin')
         return result
-    gcc = tool('gcc')
+    gcc, size, objcopy = tool('gcc'), tool('size'), tool('objcopy')
     cpu = ['-mcpu=cortex-m4', '-mthumb', '-mfpu=fpv4-sp-d16', '-mfloat-abi=hard']
     common = cpu + ['-std=gnu11', '-ffunction-sections', '-fdata-sections', '-fno-common',
                     '-Wall', '-Wextra', '-Werror=implicit-function-declaration', '--specs=nano.specs']
@@ -66,8 +81,14 @@ def main():
     objects = [out / (s.relative_to(project).as_posix().replace('/', '_') + '.o') for s in sources]
     commands = [[gcc] + common + ['-c', str(s), '-o', str(o)] for s, o in zip(sources, objects)]
     def run(cmd):
-        r = subprocess.run(cmd, capture_output=True, text=True)
-        return {'command': cmd, 'returncode': r.returncode, 'output': r.stdout + r.stderr}
+        try:
+            r = subprocess.run(cmd, capture_output=True, text=True)
+            return {'command': cmd, 'returncode': r.returncode, 'output': r.stdout + r.stderr}
+        except OSError as exc:
+            return {'command': cmd, 'returncode': 127, 'output': str(exc)}
+    version = run([gcc, '--version'])
+    if version['returncode']:
+        invalid(version['output'])
     with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
         results = list(pool.map(run, commands))
     failed = [r for r in results if r['returncode']]
@@ -87,7 +108,7 @@ def main():
         if link['returncode']:
             failed.append(link)
         else:
-            for cmd in [[tool('size'), str(elf)], [tool('objcopy'), '-O', 'ihex', str(elf), str(out / 'scara.hex')]]:
+            for cmd in [[size, str(elf)], [objcopy, '-O', 'ihex', str(elf), str(out / 'scara.hex')]]:
                 r = run(cmd)
                 results.append(r)
                 print(r['output'])
@@ -96,9 +117,9 @@ def main():
     manifest = {'config': args.config, 'mode': args.mode or 'branch default',
                 'completed_utc': datetime.datetime.now(datetime.timezone.utc).isoformat(),
                 'target': 'STM32G474RE', 'diagnostic_mask': args.diagnostic_mask,
-                'compiler': subprocess.check_output([gcc, '--version'], text=True).splitlines()[0],
+                'compiler': version['output'].splitlines()[0],
                 'source': str(root), 'source_hashes': {str(s.relative_to(project)): hashlib.sha256(s.read_bytes()).hexdigest() for s in sources},
-                'results': results, 'passed': not failed}
+                'results': results, 'passed': not failed, 'status': 'failed' if failed else 'complete'}
     manifest['header_hashes'] = {str(s.relative_to(project)): hashlib.sha256(s.read_bytes()).hexdigest()
                                  for s in sorted(project.rglob('*.h')) if 'Debug' not in s.parts}
     manifest['linker_sha256'] = hashlib.sha256((project/'STM32G474RETX_FLASH.ld').read_bytes()).hexdigest()
@@ -109,7 +130,7 @@ def main():
         manifest['hardware_config_sha256'] = hashlib.sha256(args.hardware_config.read_bytes()).hexdigest()
     if elf.exists() and not failed:
         manifest['elf_sha256'] = hashlib.sha256(elf.read_bytes()).hexdigest()
-    (out / 'build.json').write_text(json.dumps(manifest, indent=2))
+    manifest_path.write_text(json.dumps(manifest, indent=2))
     print(('PASS' if not failed else 'FAIL') + ': ' + str(out))
     return bool(failed)
 

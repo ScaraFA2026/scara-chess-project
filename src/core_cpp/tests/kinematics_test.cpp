@@ -3,6 +3,7 @@
 #include <cstdlib>
 #include <iostream>
 #include <limits>
+#include <cstdint>
 
 #define CHECK(x) do { if (!(x)) { std::cerr << "failure at line " << __LINE__ << ": " #x "\n"; std::exit(1); } } while(0)
 int main() {
@@ -48,6 +49,32 @@ int main() {
     CHECK(forward(wrap,{5.5,1},p)==Error::none);
     CHECK(inverse(wrap,p,1,q)==Error::none);
     CHECK(std::abs(q.joint0_rad-5.5)<1e-10);
+    Geometry enormous=g;enormous.link1_mm=std::numeric_limits<double>::max();
+    enormous.tool_x_mm=enormous.link1_mm;
+    CHECK(!valid(enormous));
+    Geometry lost_phase=g;lost_phase.joint0_min_rad=1e16;lost_phase.joint0_max_rad=1e16+100;
+    CHECK(inverse(lost_phase,{200,150},1,q)==Error::invalid);
+    CHECK(std::isnan(q.joint0_rad));
+    // Deterministic property sampling changes dimensions, frame, tool, angles,
+    // branch and overall length scale without introducing hardware defaults.
+    uint32_t seed=0x21c4d02a;
+    auto unit=[&](){seed=1664525U*seed+1013904223U;return static_cast<double>(seed)/4294967296.0;};
+    for(unsigned n=0;n<2000;++n) {
+        const double scale=std::pow(10.0,6*unit()-3);
+        Geometry test{(100+200*unit())*scale,(100+200*unit())*scale,
+                      (80*unit()-40)*scale,(80*unit()-40)*scale,
+                      (200*unit()-100)*scale,(200*unit()-100)*scale,
+                      6*unit()-3,-4*pi,4*pi,-4*pi,4*pi,0.001};
+        const Angles original{6*unit()-3,6*unit()-3};
+        const double phase=std::atan2(test.tool_y_mm,test.link1_mm+test.tool_x_mm);
+        const double elbow=std::sin(original.joint1_rad+phase);
+        if(std::abs(elbow)<test.min_singularity_sine)continue;
+        CHECK(forward(test,original,p)==Error::none);
+        CHECK(inverse(test,p,elbow>0?1:-1,q)==Error::none);
+        Point actual;CHECK(forward(test,q,actual)==Error::none);
+        CHECK(std::hypot(actual.x_mm-p.x_mm,actual.y_mm-p.y_mm)<1e-7*scale);
+        ++roundtrips;
+    }
     g.link0_mm=0; CHECK(!valid(g));
     std::cout << "kinematics: limits, singularities, frames, tool offset, " << roundtrips << " round trips passed\n";
 }

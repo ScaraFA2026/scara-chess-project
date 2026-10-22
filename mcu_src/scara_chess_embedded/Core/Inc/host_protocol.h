@@ -6,13 +6,14 @@
 #include <stdint.h>
 #include "control_types.h"
 
-/* Protocol v1: standard CAN-FD IDs; exactly 64 data bytes, little endian.
+/* Protocol v2: standard CAN-FD IDs; exactly 64 data bytes, little endian.
  * Joint angles are output radians; Z is absolute millimetres.
  * No request is evidence of physical completion. The adapter owns that test.
  */
 #define HP_REQUEST_CAN_ID 0x600U
 #define HP_REPLY_CAN_ID 0x601U
 #define HP_FRAME_SIZE 64U
+#define HP_VERSION 2U
 #define HP_HISTORY_SIZE 8U
 #define HP_MAX_LEASE_MS 60000U
 
@@ -28,13 +29,15 @@ typedef enum { HP_ACCEPTED = 1, HP_COMPLETE = 2, HP_REJECTED = 3 } hp_phase_t;
 typedef enum {
     HP_DETAIL_NONE = 0, HP_DETAIL_BAD_SESSION = 1, HP_DETAIL_OLD_ID = 2,
     HP_DETAIL_ID_COLLISION = 3, HP_DETAIL_ACTIVE = 4,
-    HP_DETAIL_BAD_BOOT_TOKEN = 5, HP_DETAIL_BAD_PAYLOAD = 6
+    HP_DETAIL_BAD_BOOT_TOKEN = 5, HP_DETAIL_BAD_PAYLOAD = 6,
+    HP_DETAIL_ID_EXHAUSTED = 7
 } hp_detail_t;
 
 typedef struct {
     hp_opcode_t opcode;
     uint32_t session;
-    uint32_t id;
+    uint32_t id; /* UINT32_MAX is reserved for the final STOP/DISARM */
+    uint32_t boot_token; /* bytes 52..55, zero only for STATUS */
     /* OPEN: boot token; ARM: lease ms (new ID can renew an unexpired lease);
      * REFERENCE/MOVE_JOINT: axis 0 or 1;
      * MAGNET: 0/1; DIAG_SELECT: component mask; DIAG_STAGE: 0..3. */

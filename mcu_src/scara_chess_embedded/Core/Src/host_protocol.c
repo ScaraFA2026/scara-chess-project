@@ -1,6 +1,10 @@
 #include "host_protocol.h"
+#include <float.h>
 #include <math.h>
 #include <string.h>
+
+_Static_assert(sizeof(float) == 4 && FLT_RADIX == 2 && FLT_MANT_DIG == 24,
+               "SC protocol requires IEEE-754 binary32 floats");
 
 static uint32_t get32(const uint8_t *p) {
     return (uint32_t)p[0] | ((uint32_t)p[1] << 8) |
@@ -26,10 +30,10 @@ uint32_t hp_crc32(const uint8_t *data, size_t length) {
     return ~crc;
 }
 static bool framing(const uint8_t *f, size_t n) {
-    if (!f || n != HP_FRAME_SIZE || f[0] != 'S' || f[1] != 'C' || f[2] != 1 ||
-        (f[3] & 0x80U) || f[12] > 40U || f[13] || f[14] || f[15] ||
+    if (!f || n != HP_FRAME_SIZE || f[0] != 'S' || f[1] != 'C' || f[2] != HP_VERSION ||
+        (f[3] & 0x80U) || f[12] > 36U || f[13] || f[14] || f[15] ||
         f[60] || f[61] || f[62] || f[63] || get32(f + 56) != hp_crc32(f, 56)) return false;
-    for (unsigned i = 16U + f[12]; i < 56; ++i) if (f[i]) return false;
+    for (unsigned i = 16U + f[12]; i < 52; ++i) if (f[i]) return false;
     return true;
 }
 static unsigned payload_length(hp_opcode_t op) {
@@ -47,9 +51,11 @@ motion_result_t hp_decode(const uint8_t *f, size_t n, hp_command_t *c) {
     if (!c || !framing(f, n)) return MOTION_INVALID;
     memset(c, 0, sizeof *c);
     c->opcode = (hp_opcode_t)f[3]; c->session = get32(f + 4); c->id = get32(f + 8);
+    c->boot_token = get32(f + 52);
     unsigned wanted = payload_length(c->opcode);
     if (wanted == 255) return MOTION_UNSUPPORTED;
-    if (f[12] != wanted || (c->opcode == HP_STATUS ? c->id != 0 : c->id == 0))
+    if (f[12] != wanted || (c->opcode == HP_STATUS ? (c->id != 0 || c->boot_token != 0) : c->id == 0) ||
+        (c->id == UINT32_MAX && c->opcode != HP_STOP && c->opcode != HP_DISARM))
         return MOTION_INVALID;
     unsigned count = 0, offset = 16;
     switch (c->opcode) {
@@ -74,7 +80,7 @@ motion_result_t hp_decode(const uint8_t *f, size_t n, hp_command_t *c) {
     return MOTION_OK;
 }
 static void header(uint8_t *f, unsigned opcode, uint32_t session, uint32_t id, unsigned n) {
-    memset(f, 0, HP_FRAME_SIZE); f[0] = 'S'; f[1] = 'C'; f[2] = 1;
+    memset(f, 0, HP_FRAME_SIZE); f[0] = 'S'; f[1] = 'C'; f[2] = HP_VERSION;
     f[3] = (uint8_t)opcode; put32(f + 4, session); put32(f + 8, id); f[12] = (uint8_t)n;
 }
 bool hp_encode_command(const hp_command_t *c, uint8_t f[HP_FRAME_SIZE]) {
@@ -94,6 +100,7 @@ bool hp_encode_command(const hp_command_t *c, uint8_t f[HP_FRAME_SIZE]) {
     default: break;
     }
     for (unsigned i = 0; i < count; ++i) putfloat(f + offset + 4 * i, c->value[i]);
+    put32(f + 52, c->boot_token);
     put32(f + 56, hp_crc32(f, 56));
     hp_command_t decoded;
     return hp_decode(f, HP_FRAME_SIZE, &decoded) == MOTION_OK;
@@ -143,6 +150,11 @@ bool hp_receive(hp_context_t *ctx, const uint8_t *f, size_t n,
         r->session = ctx->session; r->boot_token = ctx->boot_token; r->active_id = ctx->active_id;
         return true;
     }
+    /* Every action is bound to this boot, even if a session number is reused
+     * after reset. Reject before duplicate lookup or consuming any new ID. */
+    if (!ctx->boot_token || c.boot_token != ctx->boot_token) {
+        reject(ctx, r, MOTION_NOT_CONFIGURED, HP_DETAIL_BAD_BOOT_TOKEN); return true;
+    }
     /* Compare the entire canonical frame: a CRC collision cannot alter a retry. */
     if (c.session == ctx->session && c.session) {
         for (unsigned i = 0; i < HP_HISTORY_SIZE; ++i) {
@@ -166,6 +178,12 @@ bool hp_receive(hp_context_t *ctx, const uint8_t *f, size_t n,
         reject(ctx, r, MOTION_INVALID, HP_DETAIL_BAD_SESSION); return true;
     } else if (!c.id || c.id <= ctx->high_id) {
         reject(ctx, r, MOTION_INVALID, HP_DETAIL_OLD_ID); return true;
+    }
+    /* Preserve one final interrupt ID. Invalid requests cannot consume it and
+     * strand an active action without a new STOP/DISARM identity. */
+    if (c.id == UINT32_MAX &&
+        (decoded != MOTION_OK || (c.opcode != HP_STOP && c.opcode != HP_DISARM))) {
+        reject(ctx, r, MOTION_INVALID, HP_DETAIL_ID_EXHAUSTED); return true;
     }
     if (decoded != MOTION_OK) {
         reject(ctx, r, decoded, HP_DETAIL_BAD_PAYLOAD);

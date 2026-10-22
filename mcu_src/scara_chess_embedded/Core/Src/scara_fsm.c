@@ -3,20 +3,23 @@
 #include <string.h>
 void sequence_init(scara_sequence_t *s, const sequence_config_t *c, const sequence_ops_t *o,
                    void *u) {
+    if (!s) return;
     memset(s, 0, sizeof(*s));
-    s->config = *c;
-    s->ops = *o;
+    if (c) s->config = *c;
+    if (o) s->ops = *o;
     s->user = u;
 }
 bool sequence_active(const scara_sequence_t *s) {
-    return s->stage > SEQ_IDLE && s->stage < SEQ_COMPLETE;
+    return s && s->stage > SEQ_IDLE && s->stage < SEQ_COMPLETE;
 }
 void sequence_abort(scara_sequence_t *s, motion_result_t reason) {
+    if (!s) return;
     s->stage = SEQ_FAULT;
-    s->result = reason == MOTION_OK ? MOTION_DEVICE_FAULT : reason;
-    s->ops.stop(s->user, s->result);
+    s->result = reason == MOTION_OK || reason == MOTION_BUSY ? MOTION_DEVICE_FAULT : reason;
+    if (s->ops.stop) s->ops.stop(s->user, s->result);
 }
 motion_result_t sequence_start(scara_sequence_t *s, const float t[6], uint32_t now) {
+    if (!s) return MOTION_INVALID;
     if (sequence_active(s))
         return MOTION_BUSY;
     if (s->stage == SEQ_FAULT)
@@ -24,7 +27,10 @@ motion_result_t sequence_start(scara_sequence_t *s, const float t[6], uint32_t n
     if (!s->config.confirmed || !isfinite(s->config.clearance_mm) || !s->config.pickup_dwell_ms ||
         !s->config.release_dwell_ms || !s->config.timeout_ms ||
         s->config.timeout_ms >= 0x80000000U || s->config.pickup_dwell_ms >= s->config.timeout_ms ||
-        s->config.release_dwell_ms >= s->config.timeout_ms)
+        s->config.release_dwell_ms >= s->config.timeout_ms ||
+        (uint64_t)s->config.pickup_dwell_ms + s->config.release_dwell_ms >= s->config.timeout_ms ||
+        !s->ops.preflight || !s->ops.move_z || !s->ops.move_xy || !s->ops.status ||
+        !s->ops.clearance || !s->ops.magnet || !s->ops.stop)
         return MOTION_NOT_CONFIGURED;
     if (!t)
         return MOTION_INVALID;
@@ -41,13 +47,14 @@ motion_result_t sequence_start(scara_sequence_t *s, const float t[6], uint32_t n
     r = s->ops.move_z(s->user, s->config.clearance_mm);
     if (r != MOTION_OK) {
         sequence_abort(s, r);
-        return r;
+        return s->result;
     }
     s->stage = SEQ_INITIAL_LIFT;
     s->result = MOTION_BUSY;
     return MOTION_OK;
 }
 motion_result_t sequence_tick(scara_sequence_t *s, uint32_t now) {
+    if (!s) return MOTION_INVALID;
     if (!sequence_active(s))
         return s->result;
     if ((uint32_t)(now - s->started_ms) >= s->config.timeout_ms) {
