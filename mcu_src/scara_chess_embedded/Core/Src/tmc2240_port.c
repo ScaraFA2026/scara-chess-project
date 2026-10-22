@@ -1,89 +1,61 @@
-
 #include "main.h"
-#include "stm32g4xx_hal_spi.h"
 #include "TMC2240.h"
+#include "tmc2240_port.h"
 #include <string.h>
-#include <stdbool.h>
-#define TMC_CS_GPIO_Port CS_J2_SETUP_GPIO_Port
-#define TMC_CS_Pin CS_J2_SETUP_Pin
 
-//  Assumptions:
-//  - SPI3 is used
-//  - One TMC2240 (icID = 0)
+static SPI_HandleTypeDef *bus;
+static HAL_StatusTypeDef last_error = HAL_ERROR;
+static uint8_t last_status;
 
+void tmc2240_port_bind(SPI_HandleTypeDef *handle) { bus = handle; }
+HAL_StatusTypeDef tmc2240_port_error(void) { return last_error; }
+uint8_t tmc2240_port_status(void) { return last_status; }
 
-extern SPI_HandleTypeDef hspi3;
-
-
-TMC2240BusType tmc2240_getBusType(uint16_t icID)
-{
-    (void)icID;
-    return IC_BUS_SPI;
-}
-
-
-void tmc2240_readWriteSPI(uint16_t icID,
-                          uint8_t *data,
-                          size_t dataLength)
-{
-    if (icID != 0 || dataLength != 5) {
-        Error_Handler();
-        return;
-    }
-
-    uint8_t tx[5];
+static bool exchange(uint8_t data[5]) {
     uint8_t rx[5];
-
-    memcpy(tx, data, 5);
-
-    // Select TMC2240
-    HAL_GPIO_WritePin(TMC_CS_GPIO_Port,
-                      TMC_CS_Pin,
-                      GPIO_PIN_RESET);
-
-    // Send and receive one 40-bit SPI frame
-    HAL_StatusTypeDef status =
-        HAL_SPI_TransmitReceive(
-            &hspi3,
-            tx,
-            rx,
-            5,
-            100
-        );
-
-    // Deselect TMC2240
-    HAL_GPIO_WritePin(TMC_CS_GPIO_Port,
-                      TMC_CS_Pin,
-                      GPIO_PIN_SET);
-
-    if (status != HAL_OK) {
-        Error_Handler();
-        return;
+    if (!bus || bus->Init.DataSize != SPI_DATASIZE_8BIT ||
+        bus->Init.CLKPolarity != SPI_POLARITY_HIGH || bus->Init.CLKPhase != SPI_PHASE_2EDGE ||
+        HAL_SPI_GetState(bus) != HAL_SPI_STATE_READY) {
+        last_error = HAL_ERROR;
+        return false;
     }
-
-    // Pass the received data back to the library
-    memcpy(data, rx, 5);
+    HAL_GPIO_WritePin(CS_J2_SETUP_GPIO_Port, CS_J2_SETUP_Pin, GPIO_PIN_RESET);
+    last_error = HAL_SPI_TransmitReceive(bus, data, rx, 5, 1);
+    HAL_GPIO_WritePin(CS_J2_SETUP_GPIO_Port, CS_J2_SETUP_Pin, GPIO_PIN_SET);
+    /* >1 us CS high at the supported 170 MHz CPU, including the direct GPIO write. */
+    for (volatile unsigned i = 0; i < 170; ++i) { __NOP(); }
+    if (last_error != HAL_OK) return false;
+    last_status = rx[0];
+    memcpy(data, rx, sizeof(rx));
+    return true;
 }
-//===========================================UART INTERFACE=====================================//
-
-// Unused UART callbacks.
-// Needed for linking with the current combined
-// SPI/UART TMC2240 implementation.
-
-bool tmc2240_readWriteUART(uint16_t icID,
-                           uint8_t *data,
-                           size_t writeLength,
-                           size_t readLength)
-{
-    (void)icID;
-    (void)data;
-    (void)writeLength;
-    (void)readLength;
-    return false;
+bool tmc2240_port_read(uint8_t reg, uint32_t *value) {
+    if (reg > 0x7f || !value) return false;
+    uint8_t first[5] = { reg, 0, 0, 0, 0 }, second[5] = { reg, 0, 0, 0, 0 };
+    if (!exchange(first) || !exchange(second)) return false;
+    *value = ((uint32_t)second[1] << 24) | ((uint32_t)second[2] << 16) |
+             ((uint32_t)second[3] << 8) | second[4];
+    return true;
+}
+bool tmc2240_port_write(uint8_t reg, uint32_t value) {
+    if (reg > 0x7f) return false;
+    uint8_t frame[5] = { reg | 0x80, value >> 24, value >> 16, value >> 8, value };
+    return exchange(frame);
+}
+bool tmc2240_port_write_checked(uint8_t reg, uint32_t value, uint32_t mask) {
+    uint32_t actual;
+    return tmc2240_port_write(reg, value) && tmc2240_port_read(reg, &actual) &&
+           (actual & mask) == (value & mask);
 }
 
-uint8_t tmc2240_getNodeAddress(uint16_t icID)
-{
-    (void)icID;
-    return 0;
+TMC2240BusType tmc2240_getBusType(uint16_t icID) { (void)icID; return IC_BUS_SPI; }
+void tmc2240_readWriteSPI(uint16_t icID, uint8_t *data, size_t len) {
+    if (icID != 0 || !data || len != 5 || !exchange(data)) {
+        last_error = HAL_ERROR;
+        if (data && len == 5) memset(data, 0, 5);
+    }
 }
+bool tmc2240_readWriteUART(uint16_t id, uint8_t *data, size_t wr, size_t rd) {
+    (void)id; (void)data; (void)wr; (void)rd; return false;
+}
+uint8_t tmc2240_getNodeAddress(uint16_t id) { (void)id; return 0; }

@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "frame_name": null,
+  "link0_mm": null,
+  "link1_mm": null,
+  "tool_x_mm": null,
+  "tool_y_mm": null,
+  "frame_x_mm": null,
+  "frame_y_mm": null,
+  "frame_yaw_rad": null,
+  "joint0_min_rad": null,
+  "joint0_max_rad": null,
+  "joint1_min_rad": null,
+  "joint1_max_rad": null,
+  "min_singularity_sine": null
+}

@@ -14,6 +14,7 @@
 
 int moteus_encode_value(float value, float scale, moteus_resolution_t res, uint8_t* out)
 {
+    if (!out) return 0;
     if (res == MOTEUS_RES_IGNORE) {
         return 0;
     }
@@ -28,36 +29,23 @@ int moteus_encode_value(float value, float scale, moteus_resolution_t res, uint8
         return 4;
     }
 
-    /* Scale and clamp */
-    float scaled = value / scale;
-
-    switch (res) {
-        case MOTEUS_RES_INT8: {
-            int32_t clamped = (int32_t)roundf(scaled);
-            if (clamped > 127) clamped = 127;
-            if (clamped < -128) clamped = -128;
-            out[0] = (uint8_t)(int8_t)clamped;
-            return 1;
-        }
-        case MOTEUS_RES_INT16: {
-            int32_t clamped = (int32_t)roundf(scaled);
-            if (clamped > 32767) clamped = 32767;
-            if (clamped < -32768) clamped = -32768;
-            out[0] = clamped & 0xFF;
-            out[1] = (clamped >> 8) & 0xFF;
-            return 2;
-        }
-        case MOTEUS_RES_INT32: {
-            int32_t ival = (int32_t)roundf(scaled);
-            out[0] = ival & 0xFF;
-            out[1] = (ival >> 8) & 0xFF;
-            out[2] = (ival >> 16) & 0xFF;
-            out[3] = (ival >> 24) & 0xFF;
-            return 4;
-        }
-        default:
-            return 0;
+    if (!out || !isfinite(scale) || scale <= 0) return 0;
+    /* The minimum signed integer is the protocol NaN sentinel, not a number.
+     * Clamp before casting so non-finite/out-of-range inputs never invoke UB. */
+    int64_t limit = res == MOTEUS_RES_INT8 ? INT8_MAX :
+        res == MOTEUS_RES_INT16 ? INT16_MAX : res == MOTEUS_RES_INT32 ? INT32_MAX : 0;
+    if (!limit) return 0;
+    int64_t encoded;
+    if (isnan(value)) encoded = -limit - 1;
+    else {
+        double scaled = round((double)value / scale);
+        encoded = scaled >= (double)limit ? limit :
+            scaled <= -(double)limit ? -limit : (int64_t)scaled;
     }
+    size_t width = moteus_resolution_size(res);
+    uint32_t bits = (uint32_t)encoded;
+    for (size_t i = 0; i < width; ++i) out[i] = (uint8_t)(bits >> (8 * i));
+    return (int)width;
 }
 
 float moteus_decode_value(const uint8_t* data, float scale, moteus_resolution_t res)
@@ -65,20 +53,20 @@ float moteus_decode_value(const uint8_t* data, float scale, moteus_resolution_t 
     switch (res) {
         case MOTEUS_RES_INT8: {
             int8_t val = (int8_t)data[0];
-            return (float)val * scale;
+            return val == INT8_MIN ? NAN : (float)val * scale;
         }
         case MOTEUS_RES_INT16: {
-            int16_t val = (int16_t)(data[0] | (data[1] << 8));
-            return (float)val * scale;
+            int16_t val = (int16_t)(data[0] | ((uint32_t)data[1] << 8));
+            return val == INT16_MIN ? NAN : (float)val * scale;
         }
         case MOTEUS_RES_INT32: {
-            int32_t val = (int32_t)(data[0] | (data[1] << 8) |
-                                    (data[2] << 16) | (data[3] << 24));
-            return (float)val * scale;
+            int32_t val = (int32_t)(data[0] | ((uint32_t)data[1] << 8) |
+                                    ((uint32_t)data[2] << 16) | ((uint32_t)data[3] << 24));
+            return val == INT32_MIN ? NAN : (float)val * scale;
         }
         case MOTEUS_RES_FLOAT: {
             union { float f; uint32_t u; } conv;
-            conv.u = data[0] | (data[1] << 8) | (data[2] << 16) | (data[3] << 24);
+            conv.u = data[0] | ((uint32_t)data[1] << 8) | ((uint32_t)data[2] << 16) | ((uint32_t)data[3] << 24);
             return conv.f;
         }
         default:
@@ -93,7 +81,7 @@ float moteus_decode_value(const uint8_t* data, float scale, moteus_resolution_t 
 /**
  * @brief Get scale factor for a query register
  */
-static float get_query_scale(uint8_t reg, moteus_resolution_t res)
+static float get_query_scale(uint32_t reg, moteus_resolution_t res)
 {
     if (res == MOTEUS_RES_FLOAT) return 1.0f;
 
@@ -310,7 +298,8 @@ static int add_query_request(moteus_frame_builder_t* fb, const moteus_query_reso
 
     if (contiguous_0_3) {
         /* Read 4 contiguous registers */
-        moteus_frame_add_byte(fb, moteus_read_opcode(query->mode, 4));
+        moteus_frame_add_byte(fb, moteus_read_opcode(query->mode, 0));
+        moteus_frame_add_byte(fb, 4);
         moteus_frame_add_byte(fb, MOTEUS_REG_Q_MODE);
     } else {
         /* Read individually */
@@ -410,6 +399,7 @@ int moteus_build_stop_frame(moteus_can_frame_t* frame,
     moteus_frame_add_byte(&fb, MOTEUS_MODE_STOPPED);
 
     add_query_request(&fb, query);
+    if (fb.overflow) return MOTEUS_ERR_BUFFER_FULL;
     finalize_frame(frame, motor_id, &fb, query != NULL);
 
     return fb.pos;
@@ -428,6 +418,7 @@ int moteus_build_brake_frame(moteus_can_frame_t* frame,
     moteus_frame_add_byte(&fb, MOTEUS_MODE_BRAKE);
 
     add_query_request(&fb, query);
+    if (fb.overflow) return MOTEUS_ERR_BUFFER_FULL;
     finalize_frame(frame, motor_id, &fb, query != NULL);
 
     return fb.pos;
@@ -445,6 +436,7 @@ int moteus_build_query_frame(moteus_can_frame_t* frame,
     moteus_frame_init(&fb);
 
     add_query_request(&fb, query);
+    if (fb.overflow) return MOTEUS_ERR_BUFFER_FULL;
     finalize_frame(frame, motor_id, &fb, true);
 
     return fb.pos;
@@ -482,7 +474,7 @@ int moteus_build_position_frame(moteus_can_frame_t* frame,
         uint8_t reg;
         float value;
         moteus_resolution_t res;
-    } fields[6];
+    } fields[10];
     int field_count = 0;
 
     if (cmd_res->position != MOTEUS_RES_IGNORE) {
@@ -517,9 +509,30 @@ int moteus_build_position_frame(moteus_can_frame_t* frame,
     }
     if (cmd_res->max_torque != MOTEUS_RES_IGNORE) {
         fields[field_count].reg = MOTEUS_REG_MAX_TORQUE;
-        fields[field_count].value = isnan(cmd->max_torque) ? 100.0f : cmd->max_torque;
+        fields[field_count].value = cmd->max_torque;
         fields[field_count].res = cmd_res->max_torque;
         field_count++;
+    }
+
+    if (cmd_res->stop_position != MOTEUS_RES_IGNORE) {
+        fields[field_count].reg = MOTEUS_REG_COMMANDED_STOP_POSITION;
+        fields[field_count].value = cmd->stop_position;
+        fields[field_count++].res = cmd_res->stop_position;
+    }
+    if (cmd_res->watchdog_timeout != MOTEUS_RES_IGNORE) {
+        fields[field_count].reg = MOTEUS_REG_WATCHDOG_TIMEOUT;
+        fields[field_count].value = cmd->watchdog_timeout;
+        fields[field_count++].res = cmd_res->watchdog_timeout;
+    }
+    if (cmd_res->velocity_limit != MOTEUS_RES_IGNORE) {
+        fields[field_count].reg = MOTEUS_REG_VELOCITY_LIMIT;
+        fields[field_count].value = cmd->velocity_limit;
+        fields[field_count++].res = cmd_res->velocity_limit;
+    }
+    if (cmd_res->accel_limit != MOTEUS_RES_IGNORE) {
+        fields[field_count].reg = MOTEUS_REG_ACCEL_LIMIT;
+        fields[field_count].value = cmd->accel_limit;
+        fields[field_count++].res = cmd_res->accel_limit;
     }
 
     /* Write fields, grouping consecutive fields with same resolution */
@@ -558,6 +571,7 @@ int moteus_build_position_frame(moteus_can_frame_t* frame,
     }
 
     add_query_request(&fb, query);
+    if (fb.overflow) return MOTEUS_ERR_BUFFER_FULL;
     finalize_frame(frame, motor_id, &fb, query != NULL);
 
     return fb.pos;
@@ -685,6 +699,7 @@ int moteus_build_stay_within_frame(moteus_can_frame_t* frame,
     }
 
     add_query_request(&fb, query);
+    if (fb.overflow) return MOTEUS_ERR_BUFFER_FULL;
     finalize_frame(frame, motor_id, &fb, query != NULL);
 
     return fb.pos;
@@ -768,6 +783,7 @@ int moteus_build_vfoc_frame(moteus_can_frame_t* frame,
     }
 
     add_query_request(&fb, query);
+    if (fb.overflow) return MOTEUS_ERR_BUFFER_FULL;
     finalize_frame(frame, motor_id, &fb, query != NULL);
 
     return fb.pos;
@@ -791,6 +807,7 @@ int moteus_build_rezero_frame(moteus_can_frame_t* frame,
     moteus_frame_add_float(&fb, position);
 
     add_query_request(&fb, query);
+    if (fb.overflow) return MOTEUS_ERR_BUFFER_FULL;
     finalize_frame(frame, motor_id, &fb, query != NULL);
 
     return fb.pos;
@@ -810,6 +827,7 @@ int moteus_build_set_output_exact_frame(moteus_can_frame_t* frame,
     moteus_frame_add_float(&fb, position);
 
     add_query_request(&fb, query);
+    if (fb.overflow) return MOTEUS_ERR_BUFFER_FULL;
     finalize_frame(frame, motor_id, &fb, query != NULL);
 
     return fb.pos;
@@ -828,6 +846,7 @@ int moteus_build_require_reindex_frame(moteus_can_frame_t* frame,
     moteus_frame_add_byte(&fb, 1);
 
     add_query_request(&fb, query);
+    if (fb.overflow) return MOTEUS_ERR_BUFFER_FULL;
     finalize_frame(frame, motor_id, &fb, query != NULL);
 
     return fb.pos;
@@ -846,6 +865,7 @@ int moteus_build_recapture_frame(moteus_can_frame_t* frame,
     moteus_frame_add_byte(&fb, 1);
 
     add_query_request(&fb, query);
+    if (fb.overflow) return MOTEUS_ERR_BUFFER_FULL;
     finalize_frame(frame, motor_id, &fb, query != NULL);
 
     return fb.pos;
@@ -874,6 +894,7 @@ int moteus_build_gpio_write_frame(moteus_can_frame_t* frame,
     moteus_frame_add_byte(&fb, cmd->aux2);
 
     add_query_request(&fb, query);
+    if (fb.overflow) return MOTEUS_ERR_BUFFER_FULL;
     finalize_frame(frame, motor_id, &fb, query != NULL);
 
     return fb.pos;
@@ -889,6 +910,7 @@ int moteus_build_gpio_read_frame(moteus_can_frame_t* frame,
     moteus_frame_add_byte(&fb, MOTEUS_OP_READ_INT8(2));
     moteus_frame_add_byte(&fb, MOTEUS_REG_Q_AUX1_GPIO_STATUS);
 
+    if (fb.overflow) return MOTEUS_ERR_BUFFER_FULL;
     finalize_frame(frame, motor_id, &fb, true);
 
     return fb.pos;
@@ -916,6 +938,7 @@ int moteus_build_analog_read_frame(moteus_can_frame_t* frame,
         moteus_frame_add_byte(&fb, MOTEUS_REG_Q_AUX2_ANALOG_IN1);
     }
 
+    if (fb.overflow) return MOTEUS_ERR_BUFFER_FULL;
     finalize_frame(frame, motor_id, &fb, true);
 
     return fb.pos;
@@ -947,6 +970,7 @@ int moteus_build_diagnostic_write_frame(moteus_can_frame_t* frame,
         moteus_frame_add_byte(&fb, data[i]);
     }
 
+    if (fb.overflow) return MOTEUS_ERR_BUFFER_FULL;
     finalize_frame(frame, motor_id, &fb, true);
 
     return fb.pos;
@@ -964,6 +988,7 @@ int moteus_build_diagnostic_read_frame(moteus_can_frame_t* frame,
     moteus_frame_add_byte(&fb, channel);
     moteus_frame_add_byte(&fb, 48);  /* max_length - request up to 48 bytes */
 
+    if (fb.overflow) return MOTEUS_ERR_BUFFER_FULL;
     finalize_frame(frame, motor_id, &fb, true);
 
     return fb.pos;
@@ -973,131 +998,68 @@ int moteus_build_diagnostic_read_frame(moteus_can_frame_t* frame,
  * Frame Parsing Functions
  * ============================================================================ */
 
-int moteus_parse_response(const uint8_t* data,
-                          size_t len,
-                          moteus_result_t* result)
+/* Canonical multiplex varuint: at most five bytes, no 32-bit overflow. */
+static bool read_varuint(const uint8_t *data, size_t len, size_t *pos, uint32_t *out)
 {
-    if (data == NULL || result == NULL || len == 0) {
-        return MOTEUS_ERR_INVALID_PARAM;
+    uint32_t value = 0;
+    for (unsigned i = 0; i < 5; ++i) {
+        if (*pos >= len) return false;
+        uint8_t byte = data[(*pos)++];
+        if (i == 4 && (byte & 0xf0)) return false;
+        value |= (uint32_t)(byte & 0x7f) << (7 * i);
+        if (!(byte & 0x80)) { *out = value; return true; }
     }
-
-    /* Initialize result with NaN/defaults */
-    result->mode = 0;
-    result->fault = 0;
-    result->position = NAN;
-    result->velocity = NAN;
-    result->torque = NAN;
-    result->q_current = NAN;
-    result->d_current = NAN;
-    result->voltage = NAN;
-    result->temperature = NAN;
-    result->motor_temperature = NAN;
-    result->power = NAN;
-    result->abs_position = NAN;
-    result->rezero_state = 0;
-    result->trajectory_complete = false;
-
+    return false;
+}
+int moteus_parse_response(const uint8_t *data, size_t len, moteus_result_t *result)
+{
+    if (!data || !result || len == 0 || len > 64) return MOTEUS_ERR_INVALID_PARAM;
+    moteus_result_t parsed = MOTEUS_RESULT_INIT;
     size_t pos = 0;
-
+    bool reply = false;
     while (pos < len) {
-        uint8_t opcode = data[pos++];
-
-        /* NOP */
-        if (opcode == MOTEUS_OP_NOP) {
-            continue;
-        }
-
-        /* Error opcodes */
-        if (opcode == MOTEUS_OP_WRITE_ERROR || opcode == MOTEUS_OP_READ_ERROR) {
-            return MOTEUS_ERR_INVALID_FRAME;
-        }
-
-        /* Check if this is a reply opcode (0x20-0x2F) */
-        if ((opcode & 0xF0) != 0x20) {
-            continue;
-        }
-
-        /* Extract type and count from opcode
-         * Format: 0b0010TTCC where TT=type, CC=count
-         * Type: 00=int8, 01=int16, 10=int32, 11=float
-         * Count: 0-3 (0 typically means 1)
-         */
-        uint8_t type_bits = (opcode >> 2) & 0x03;
-        uint8_t count = opcode & 0x03;
-        if (count == 0) count = 1;
-
-        moteus_resolution_t res;
-        switch (type_bits) {
-            case 0: res = MOTEUS_RES_INT8; break;
-            case 1: res = MOTEUS_RES_INT16; break;
-            case 2: res = MOTEUS_RES_INT32; break;
-            case 3: res = MOTEUS_RES_FLOAT; break;
-            default: res = MOTEUS_RES_INT8; break;
-        }
-
-        if (pos >= len) break;
-
-        /* Get starting register */
-        uint8_t start_reg = data[pos++];
-        size_t value_size = moteus_resolution_size(res);
-
-        /* Read values */
-        for (uint8_t i = 0; i < count && pos + value_size <= len; i++) {
-            uint8_t reg = start_reg + i;
-            float scale = get_query_scale(reg, res);
-            float value = moteus_decode_value(&data[pos], scale, res);
-            pos += value_size;
-
-            /* Store in result */
+        uint8_t op = data[pos++];
+        if (op == MOTEUS_OP_NOP) continue;
+        if ((op & 0xf0) != 0x20) return MOTEUS_ERR_INVALID_FRAME;
+        uint32_t count = op & 3, reg;
+        if (count == 0 && !read_varuint(data, len, &pos, &count)) return MOTEUS_ERR_INVALID_FRAME;
+        if (count == 0 || !read_varuint(data, len, &pos, &reg)) return MOTEUS_ERR_INVALID_FRAME;
+        moteus_resolution_t res = (moteus_resolution_t)(((op >> 2) & 3) + 1);
+        size_t width = moteus_resolution_size(res);
+        if (count > (len - pos) / width || reg > UINT32_MAX - (count - 1)) return MOTEUS_ERR_INVALID_FRAME;
+        for (uint32_t i = 0; i < count; ++i, ++reg) {
+            float value = moteus_decode_value(data + pos, get_query_scale(reg, res), res);
+            pos += width;
+            if (reg < 16) {
+                uint32_t mask = 1UL << reg;
+                if (parsed.valid_fields & mask) return MOTEUS_ERR_INVALID_FRAME;
+                parsed.valid_fields |= mask;
+            }
+            if ((reg == MOTEUS_REG_Q_MODE || reg == MOTEUS_REG_Q_FAULT ||
+                 reg == MOTEUS_REG_Q_REZERO_STATE || reg == MOTEUS_REG_Q_TRAJECTORY_COMPLETE) &&
+                (!isfinite(value) || value < 0 || value > 255 || floorf(value) != value)) return MOTEUS_ERR_INVALID_FRAME;
             switch (reg) {
-                case MOTEUS_REG_Q_MODE:
-                    result->mode = (uint8_t)value;
-                    break;
-                case MOTEUS_REG_Q_POSITION:
-                    result->position = value;
-                    break;
-                case MOTEUS_REG_Q_VELOCITY:
-                    result->velocity = value;
-                    break;
-                case MOTEUS_REG_Q_TORQUE:
-                    result->torque = value;
-                    break;
-                case MOTEUS_REG_Q_Q_CURRENT:
-                    result->q_current = value;
-                    break;
-                case MOTEUS_REG_Q_D_CURRENT:
-                    result->d_current = value;
-                    break;
-                case MOTEUS_REG_Q_ABS_POSITION:
-                    result->abs_position = value;
-                    break;
-                case MOTEUS_REG_Q_POWER:
-                    result->power = value;
-                    break;
-                case MOTEUS_REG_Q_MOTOR_TEMPERATURE:
-                    result->motor_temperature = value;
-                    break;
-                case MOTEUS_REG_Q_TRAJECTORY_COMPLETE:
-                    result->trajectory_complete = (value != 0.0f);
-                    break;
-                case MOTEUS_REG_Q_REZERO_STATE:
-                    result->rezero_state = (uint8_t)value;
-                    break;
-                case MOTEUS_REG_Q_VOLTAGE:
-                    result->voltage = value;
-                    break;
-                case MOTEUS_REG_Q_TEMPERATURE:
-                    result->temperature = value;
-                    break;
-                case MOTEUS_REG_Q_FAULT:
-                    result->fault = (uint8_t)value;
-                    break;
-                default:
-                    break;
+            case MOTEUS_REG_Q_MODE: parsed.mode = (uint8_t)value; break;
+            case MOTEUS_REG_Q_POSITION: parsed.position = value; break;
+            case MOTEUS_REG_Q_VELOCITY: parsed.velocity = value; break;
+            case MOTEUS_REG_Q_TORQUE: parsed.torque = value; break;
+            case MOTEUS_REG_Q_Q_CURRENT: parsed.q_current = value; break;
+            case MOTEUS_REG_Q_D_CURRENT: parsed.d_current = value; break;
+            case MOTEUS_REG_Q_ABS_POSITION: parsed.abs_position = value; break;
+            case MOTEUS_REG_Q_POWER: parsed.power = value; break;
+            case MOTEUS_REG_Q_MOTOR_TEMPERATURE: parsed.motor_temperature = value; break;
+            case MOTEUS_REG_Q_TRAJECTORY_COMPLETE: parsed.trajectory_complete = value != 0; break;
+            case MOTEUS_REG_Q_REZERO_STATE: parsed.rezero_state = (uint8_t)value; break;
+            case MOTEUS_REG_Q_VOLTAGE: parsed.voltage = value; break;
+            case MOTEUS_REG_Q_TEMPERATURE: parsed.temperature = value; break;
+            case MOTEUS_REG_Q_FAULT: parsed.fault = (uint8_t)value; break;
+            default: break; /* Well-formed extension, not required feedback. */
             }
         }
+        reply = true;
     }
-
+    if (!reply) return MOTEUS_ERR_INVALID_FRAME;
+    *result = parsed; /* Invalid frames never partially update caller state. */
     return MOTEUS_OK;
 }
 
@@ -1117,7 +1079,7 @@ int moteus_parse_diagnostic_response(const uint8_t* data,
     result->channel = data[1];
     result->len = data[2];
 
-    if (result->len > 60 || result->len + 3 > len) {
+    if (result->len > 60 || (size_t)result->len + 3U > len) {
         return MOTEUS_ERR_INVALID_FRAME;
     }
 

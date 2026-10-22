@@ -321,6 +321,7 @@ typedef struct {
  * Populated from query responses. Fields that weren't queried will be NaN.
  */
 typedef struct {
+    uint32_t valid_fields;    /**< Query register-presence bitmap, bits 0..15 */
     uint8_t mode;             /**< Current controller mode (MOTEUS_MODE_*) */
     uint8_t fault;            /**< Fault code (MOTEUS_FAULT_*) */
     float position;           /**< Current position in revolutions */
@@ -340,7 +341,10 @@ typedef struct {
 /**
  * @brief Initialize result struct with default (NaN) values
  */
+#define MOTEUS_FEEDBACK_REQUIRED ((1UL << 0) | (1UL << 1) | (1UL << 2) | (1UL << 15))
+
 #define MOTEUS_RESULT_INIT { \
+    .valid_fields = 0,        \
     .mode = 0,               \
     .fault = 0,              \
     .position = __builtin_nanf(""),       \

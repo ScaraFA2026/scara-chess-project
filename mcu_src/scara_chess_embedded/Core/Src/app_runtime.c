@@ -1,0 +1,606 @@
+#include "app_runtime.h"
+#include "app_build.h"
+#include "scara.h"
+#include "host_protocol.h"
+#include "oled.h"
+#include "main.h"
+#include <math.h>
+#include <string.h>
+#include <stdio.h>
+extern FDCAN_HandleTypeDef hfdcan1;
+extern SPI_HandleTypeDef hspi3;
+extern TIM_HandleTypeDef htim4;
+volatile app_diagnostics_t app_diagnostics;
+static Scara_t arm;
+static hp_context_t host;
+static OledBank displays;
+static bool armed, ready;
+static uint32_t lease_started, lease_ms, stage, selected, active_axis;
+static hp_opcode_t active_op;
+static uint32_t stop_mask, stop_started;
+static uint32_t last_cycles, last_probe, last_display;
+static unsigned display_cursor;
+static uint32_t display_dirty;
+static uint8_t tx_queue[8][64];
+static unsigned tx_head, tx_count;
+static void fail(motion_result_t reason);
+static uint32_t elapsed_us(uint32_t cycles) {
+    return cycles / (SystemCoreClock / 1000000U);
+}
+static void telemetry(hp_reply_t *r) {
+    r->flags = (armed ? 1U : 0U) | (APP_DIAGNOSTIC ? 2U : 0U) |
+               (arm.ef && arm.ef->position_valid ? 4U : 0U) |
+               (arm.ef && arm.ef->magnet_on ? 8U : 0U) | (uint16_t)(stage << 4) |
+               (uint16_t)(arm.sequence.stage << 8);
+    r->detail = selected | ((uint32_t)arm.fault << 24);
+    r->value[0] = arm.joint[0] && arm.joint[0]->output_valid ? arm.joint[0]->output_rad : NAN;
+    r->value[1] = arm.joint[1] && arm.joint[1]->output_valid ? arm.joint[1]->output_rad : NAN;
+    r->value[2] = arm.ef && arm.ef->position_valid ? arm.ef->absolute_height : NAN;
+    r->value[3] = (float)qdd_feedback_age(arm.joint[0], HAL_GetTick());
+    r->value[4] = (float)qdd_feedback_age(arm.joint[1], HAL_GetTick());
+    r->value[5] = (float)app_diagnostics.max_gap_us;
+}
+static void queue_reply(const hp_reply_t *r) {
+    if (tx_count == 8U) {
+        ++app_diagnostics.tx_dropped;
+        if (armed)
+            fail(MOTION_COMM);
+        return;
+    }
+    hp_encode_reply(r, tx_queue[(tx_head + tx_count) % 8U]);
+    ++tx_count;
+}
+static void finish(motion_result_t result) {
+    if (!host.active_id)
+        return;
+    hp_reply_t t = {0}, r;
+    telemetry(&t);
+    if (hp_complete(&host, host.active_id, result, &t, &r))
+        queue_reply(&r);
+    active_op = 0;
+}
+static void fail(motion_result_t reason) {
+    armed = false;
+    if (arm.fault == MOTION_OK)
+        scara_stop(&arm, reason);
+    finish(reason);
+}
+void app_emergency_halt(void) {
+    /* Fatal CPU/HAL fault: stop autonomous STEP generation, keep loaded outputs.
+     * No interrupt-driven bus work is possible here. QDD watchdog is the fallback. */
+    if (RCC->APB2ENR & RCC_APB2ENR_TIM1EN) {
+        TIM1->CR1 &= ~TIM_CR1_CEN;
+        TIM1->CCER &= ~TIM_CCER_CC1E;
+        TIM1->BDTR &= ~TIM_BDTR_MOE;
+    }
+}
+static uint32_t boot_token(void) {
+    /* RM0440: HSI48 feeds RNG via CLK48SEL=00; no fixed fallback token. */
+    uint32_t started = HAL_GetTick();
+    RCC->CRRCR |= RCC_CRRCR_HSI48ON;
+    while (!(RCC->CRRCR & RCC_CRRCR_HSI48RDY))
+        if (HAL_GetTick() - started > 20U)
+            return 0;
+    MODIFY_REG(RCC->CCIPR, RCC_CCIPR_CLK48SEL, 0U);
+    __HAL_RCC_RNG_CLK_ENABLE();
+    RNG->CR = RNG_CR_RNGEN;
+    uint32_t previous = 0;
+    for (unsigned i = 0; i < 2; ++i) {
+        started = HAL_GetTick();
+        while (!(RNG->SR & RNG_SR_DRDY)) {
+            if ((RNG->SR & (RNG_SR_CECS | RNG_SR_SECS | RNG_SR_CEIS | RNG_SR_SEIS)) ||
+                HAL_GetTick() - started > 20U) {
+                RNG->CR = 0;
+                return 0;
+            }
+        }
+        if (RNG->SR & (RNG_SR_CECS | RNG_SR_SECS | RNG_SR_CEIS | RNG_SR_SEIS)) {
+            RNG->CR = 0;
+            return 0;
+        }
+        uint32_t value = RNG->DR;
+        if (i && (!value || value == previous)) {
+            RNG->CR = 0;
+            return 0;
+        }
+        previous = value;
+    }
+    RNG->CR = 0;
+    return previous;
+}
+static bool can_start(void) {
+    FDCAN_FilterTypeDef f = {0};
+    f.IdType = FDCAN_STANDARD_ID;
+    f.FilterIndex = 0;
+    f.FilterType = FDCAN_FILTER_MASK;
+    f.FilterConfig = FDCAN_FILTER_TO_RXFIFO1;
+    f.FilterID1 = HP_REQUEST_CAN_ID;
+    f.FilterID2 = 0x7ff;
+    if (HAL_FDCAN_ConfigFilter(&hfdcan1, &f) != HAL_OK)
+        return false;
+    f.IdType = FDCAN_EXTENDED_ID;
+    f.FilterConfig = FDCAN_FILTER_TO_RXFIFO0;
+    f.FilterID1 = 0;
+    f.FilterID2 = 0;
+    if (HAL_FDCAN_ConfigFilter(&hfdcan1, &f) != HAL_OK)
+        return false;
+    return HAL_FDCAN_ConfigGlobalFilter(&hfdcan1, FDCAN_ACCEPT_IN_RX_FIFO0, FDCAN_REJECT,
+                                        FDCAN_REJECT_REMOTE, FDCAN_REJECT_REMOTE) == HAL_OK &&
+           HAL_FDCAN_ConfigRxFifoOverwrite(&hfdcan1, FDCAN_RX_FIFO1, FDCAN_RX_FIFO_BLOCKING) ==
+               HAL_OK &&
+           HAL_FDCAN_ConfigTxDelayCompensation(&hfdcan1, 22, 0) == HAL_OK &&
+           HAL_FDCAN_EnableTxDelayCompensation(&hfdcan1) == HAL_OK &&
+           HAL_FDCAN_Start(&hfdcan1) == HAL_OK;
+}
+static motion_result_t select_components(uint32_t mask) {
+    if (mask & ~COMPONENT_ALL)
+        return MOTION_UNSUPPORTED;
+    if (armed || host.active_id)
+        return MOTION_BUSY;
+    if ((arm.ef && (arm.ef->enabled || arm.ef->magnet_on)) ||
+        (arm.joint[0] && (arm.joint[0]->holding || arm.joint[0]->stop_pending)) ||
+        (arm.joint[1] && (arm.joint[1]->holding || arm.joint[1]->stop_pending)))
+        return MOTION_BUSY;
+    selected = mask | COMPONENT_HOST;
+    arm.selected = selected;
+    stage = 0;
+    display_dirty = 0;
+    display_cursor = 0;
+    memset(&displays, 0, sizeof(displays));
+    const uint8_t om = (uint8_t)((selected >> 2) & 7U);
+    if (om) {
+        OledConfig c = {
+            .spi = &hspi3,
+            .cs = {{GPIOC, CS_SCREEN1_Pin}, {GPIOA, CS_SCREEN2_Pin}, {GPIOA, CS_SCREEN3_Pin}},
+            .dc = {GPIOA, OLED_DC_Pin},
+            .reset = {GPIOC, OLED_RST_Pin},
+            .timeout_ms = 1};
+        OledStatus os = oled_init_mask(&displays, &c, om);
+        for (unsigned i = 0; i < 3; ++i)
+            if (om & (1U << i))
+                app_diagnostics.component_result[2 + i] = (uint32_t)os;
+        if (os == OLED_OK)
+            for (unsigned i = 0; i < 3; ++i)
+                if (om & (1U << i)) {
+                    char line[40];
+                    snprintf(line, sizeof(line), "SCARA display %u - observe", i + 1);
+                    (void)oled_text(&displays, (OledId)i, 0, 0, line);
+                    display_dirty |= 0xffUL << (i * 8);
+                }
+    }
+    if (selected & COMPONENT_ROTARY) {
+        if (HAL_TIM_Encoder_Start(&htim4, TIM_CHANNEL_ALL) != HAL_OK)
+            return MOTION_DEVICE_FAULT;
+    } else
+        (void)HAL_TIM_Encoder_Stop(&htim4, TIM_CHANNEL_ALL);
+    if (!(selected & COMPONENT_LED))
+        BSP_LED_Off(LED_GREEN);
+    /* HAL/SPI success never asserts that an OLED is physically connected. */
+    return MOTION_OK;
+}
+static bool selected_all(uint32_t mask) {
+    return (selected & mask) == mask;
+}
+static motion_result_t dispatch(void *user, const hp_command_t *c, hp_reply_t *r, bool *pending) {
+    (void)user;
+    uint32_t now = HAL_GetTick();
+    telemetry(r);
+    *pending = false;
+    if (c->opcode == HP_STATUS)
+        return MOTION_OK;
+    if (c->opcode == HP_OPEN_SESSION)
+        return armed || host.active_id ? MOTION_BUSY : MOTION_OK;
+    if (c->opcode == HP_DIAG_SELECT) {
+        if (!APP_DIAGNOSTIC)
+            return MOTION_UNSUPPORTED;
+        motion_result_t result = select_components(c->arg);
+        telemetry(r);
+        return result;
+    }
+    if (c->opcode == HP_DIAG_STAGE) {
+        if (!APP_DIAGNOSTIC)
+            return MOTION_UNSUPPORTED;
+        if (armed || host.active_id)
+            return MOTION_BUSY;
+        stage = c->arg;
+        telemetry(r);
+        return MOTION_OK;
+    }
+    if (c->opcode == HP_PROBE) {
+        r->value[0] = arm.encoder[0].valid ? (float)arm.encoder[0].raw : NAN;
+        r->value[1] = arm.encoder[1].valid ? (float)arm.encoder[1].raw : NAN;
+        r->value[2] = (float)app_diagnostics.raw_inputs;
+        r->value[3] = (float)app_diagnostics.stable_inputs;
+        r->value[4] = (float)app_diagnostics.rotary_count;
+        r->value[5] = (float)app_diagnostics.configuration_bits;
+        return MOTION_OK;
+    }
+    if (c->opcode == HP_STOP || c->opcode == HP_DISARM) {
+        bool stopping = host.active_id && (active_op == HP_STOP || active_op == HP_DISARM);
+        if (!stopping)
+            stop_mask = 0;
+        for (unsigned i = 0; i < 2; ++i)
+            if (arm.joint[i] &&
+                (arm.joint[i]->holding || arm.joint[i]->is_busy || arm.joint[i]->stop_pending))
+                stop_mask |= 1U << i;
+        armed = false;
+        if (!stopping) {
+            scara_stop(&arm, MOTION_DEVICE_FAULT);
+            stop_started = now;
+        }
+        finish(MOTION_DEVICE_FAULT);
+        active_op = c->opcode;
+        *pending = stop_mask != 0;
+        telemetry(r);
+        return MOTION_OK;
+    }
+    if (c->opcode == HP_PREPARE_Z) {
+        if (armed || host.active_id || (arm.ef && (arm.ef->enabled || arm.ef->magnet_on)) ||
+            (arm.joint[0] &&
+             (arm.joint[0]->holding || arm.joint[0]->is_busy || arm.joint[0]->stop_pending)) ||
+            (arm.joint[1] &&
+             (arm.joint[1]->holding || arm.joint[1]->is_busy || arm.joint[1]->stop_pending)))
+            return MOTION_BUSY;
+        if (!selected_all(COMPONENT_Z))
+            return MOTION_NOT_CONFIGURED;
+        return end_effector_prepare_driver(arm.ef);
+    }
+    if (c->opcode == HP_RECOVER) {
+        if (armed || host.active_id)
+            return MOTION_BUSY;
+        return scara_recover(&arm, now);
+    }
+    if (c->opcode == HP_REFERENCE) {
+        if (armed || host.active_id)
+            return MOTION_BUSY;
+        return scara_reference(&arm, c->arg, now);
+    }
+    if (c->opcode == HP_ARM) {
+        /* A new identity can extend an already-authorized, unexpired session.
+         * Expiration is checked here as well as in supervise: receive processing
+         * runs first, so a late renewal must not revive an expired lease.
+         * Exact retry identities never reach dispatch and cannot renew it. */
+        if (armed && now - lease_started >= lease_ms) {
+            fail(MOTION_TIMEOUT);
+            telemetry(r);
+            return MOTION_TIMEOUT;
+        }
+        if (host.active_id && !armed)
+            return MOTION_BUSY;
+        if (arm.fault != MOTION_OK)
+            return arm.fault;
+        if (!host.boot_token || !arm.config.wiring_confirmed || !arm.config.stop_plan_confirmed)
+            return MOTION_NOT_CONFIGURED;
+        if (APP_DIAGNOSTIC && stage < 2)
+            return MOTION_INVALID;
+        armed = true;
+        lease_started = now;
+        lease_ms = c->arg;
+        telemetry(r);
+        return MOTION_OK;
+    }
+    /* RX dispatch precedes the supervisory tick. Expired authority must be
+     * rejected before any new motor, Z or magnet operation can reach a driver. */
+    if (armed && now - lease_started >= lease_ms) {
+        fail(MOTION_TIMEOUT);
+        telemetry(r);
+        return MOTION_TIMEOUT;
+    }
+    if (!armed)
+        return MOTION_UNHOMED;
+    if (arm.fault != MOTION_OK)
+        return arm.fault;
+    motion_result_t result = MOTION_UNSUPPORTED;
+    switch (c->opcode) {
+    case HP_HOME_Z:
+        if (!selected_all(COMPONENT_Z | COMPONENT_HALL2))
+            return MOTION_NOT_CONFIGURED;
+        if (!arm.ef->driver_ready)
+            return MOTION_NOT_CONFIGURED;
+        result = end_effector_home(arm.ef, now);
+        break;
+    case HP_MOVE_Z:
+        if (!selected_all(COMPONENT_Z))
+            return MOTION_NOT_CONFIGURED;
+        result = end_effector_start_z(arm.ef, c->value[0], now);
+        break;
+    case HP_MOVE_JOINT:
+        if (!selected_all((COMPONENT_QDD0 | COMPONENT_ENCODER0) << c->arg))
+            return MOTION_NOT_CONFIGURED;
+        if (!APP_DIAGNOSTIC || stage == 3) {
+            if (!arm.config.sequence.confirmed ||
+                !scara_clearance(&arm, arm.config.sequence.clearance_mm))
+                return MOTION_UNHOMED;
+        }
+        result = qdd_start(arm.joint[c->arg], c->value[0], now);
+        active_axis = c->arg;
+        break;
+    case HP_MOVE_XY:
+        if (APP_DIAGNOSTIC && stage < 3)
+            return MOTION_INVALID;
+        result = scara_move_xy(&arm, c->value[0], c->value[1], now);
+        break;
+    case HP_PICK_PLACE:
+        if (APP_DIAGNOSTIC && stage < 3)
+            return MOTION_INVALID;
+        result = sequence_start(&arm.sequence, c->value, now);
+        break;
+    case HP_MAGNET:
+        if (!selected_all(COMPONENT_MAGNET))
+            return MOTION_NOT_CONFIGURED;
+        result = end_effector_set_magnet(arm.ef, c->arg != 0);
+        telemetry(r);
+        return result;
+    default:
+        break;
+    }
+    if (result == MOTION_OK) {
+        active_op = c->opcode;
+        *pending = true;
+    } else if (arm.fault != MOTION_OK) {
+        armed = false;
+    }
+    return result;
+}
+static void poll_can(void) {
+    const uint8_t lengths[] = {0, 1, 2, 3, 4, 5, 6, 7, 8, 12, 16, 20, 24, 32, 48, 64};
+    for (unsigned fifo = 0; fifo < 2; ++fifo) {
+        uint32_t which = fifo ? FDCAN_RX_FIFO1 : FDCAN_RX_FIFO0;
+        uint32_t lost = fifo ? FDCAN_FLAG_RX_FIFO1_MESSAGE_LOST : FDCAN_FLAG_RX_FIFO0_MESSAGE_LOST;
+        if (__HAL_FDCAN_GET_FLAG(&hfdcan1, lost)) {
+            __HAL_FDCAN_CLEAR_FLAG(&hfdcan1, lost);
+            ++app_diagnostics.rx_lost;
+            if (armed)
+                fail(MOTION_COMM);
+        }
+        for (unsigned n = 0; n < (fifo ? 1U : 3U) && HAL_FDCAN_GetRxFifoFillLevel(&hfdcan1, which);
+             ++n) {
+            FDCAN_RxHeaderTypeDef h;
+            uint8_t data[64];
+            if (HAL_FDCAN_GetRxMessage(&hfdcan1, which, &h, data) != HAL_OK) {
+                if (armed)
+                    fail(MOTION_COMM);
+                break;
+            }
+            unsigned len = lengths[h.DataLength & 15U];
+            if (!fifo) {
+                moteus_process_rx(&h, data, len);
+                continue;
+            }
+            if (h.Identifier != HP_REQUEST_CAN_ID || h.IdType != FDCAN_STANDARD_ID ||
+                h.RxFrameType != FDCAN_DATA_FRAME || h.FDFormat != FDCAN_FD_CAN)
+                continue;
+            hp_reply_t r;
+            if (hp_receive(&host, data, len, dispatch, NULL, &r))
+                queue_reply(&r);
+        }
+    }
+    if (tx_count && HAL_FDCAN_GetTxFifoFreeLevel(&hfdcan1)) {
+        FDCAN_TxHeaderTypeDef h = {0};
+        h.Identifier = HP_REPLY_CAN_ID;
+        h.IdType = FDCAN_STANDARD_ID;
+        h.TxFrameType = FDCAN_DATA_FRAME;
+        h.DataLength = FDCAN_DLC_BYTES_64;
+        h.ErrorStateIndicator = FDCAN_ESI_ACTIVE;
+        h.BitRateSwitch = FDCAN_BRS_ON;
+        h.FDFormat = FDCAN_FD_CAN;
+        h.TxEventFifoControl = FDCAN_NO_TX_EVENTS;
+        if (HAL_FDCAN_AddMessageToTxFifoQ(&hfdcan1, &h, tx_queue[tx_head]) == HAL_OK) {
+            tx_head = (tx_head + 1) % 8;
+            --tx_count;
+        }
+    }
+    FDCAN_ProtocolStatusTypeDef ps;
+    if (HAL_FDCAN_GetProtocolStatus(&hfdcan1, &ps) != HAL_OK || ps.BusOff) {
+        if (armed)
+            fail(MOTION_COMM);
+    }
+}
+static void inputs(uint32_t now) {
+    static uint32_t candidate[7], since[7];
+    GPIO_TypeDef *ports[] = {GPIOA, GPIOC, GPIOC, GPIOB, GPIOB, GPIOB, GPIOB};
+    const uint16_t pins[] = {J0_HALL_Pin, J1_HALL_Pin,       J2_HALL_Pin, BUTTON1_Pin,
+                             BUTTON2_Pin, ROCKER_SWITCH_Pin, ROT_BTN_Pin};
+    const uint32_t masks[] = {COMPONENT_HALL0,   COMPONENT_HALL1,   COMPONENT_HALL2,
+                              COMPONENT_BUTTON1, COMPONENT_BUTTON2, COMPONENT_ROCKER,
+                              COMPONENT_ROTARY};
+    for (unsigned i = 0; i < 7; ++i)
+        if (selected & masks[i]) {
+            uint32_t level = HAL_GPIO_ReadPin(ports[i], pins[i]) == GPIO_PIN_SET;
+            app_diagnostics.raw_inputs = (app_diagnostics.raw_inputs & ~(1U << i)) | (level << i);
+            if (candidate[i] != level) {
+                candidate[i] = level;
+                since[i] = now;
+            }
+            if (now - since[i] >= 20)
+                app_diagnostics.stable_inputs =
+                    (app_diagnostics.stable_inputs & ~(1U << i)) | (level << i);
+        }
+    if (selected & COMPONENT_ROTARY)
+        app_diagnostics.rotary_count = __HAL_TIM_GET_COUNTER(&htim4);
+}
+static void passive(uint32_t now) {
+    inputs(now);
+    if (now - last_probe >= 100) {
+        last_probe = now;
+        if (selected & COMPONENT_Z)
+            app_diagnostics.component_result[5] =
+                arm.ef->driver_ready ? arm.ef->result : arm.probe_result;
+        if (selected & COMPONENT_LED)
+            BSP_LED_Toggle(LED_GREEN);
+    }
+    if (displays.ready) {
+        static uint32_t last_state = UINT32_MAX, last_command = UINT32_MAX;
+        uint32_t state =
+            (uint32_t)arm.sequence.stage | ((uint32_t)arm.fault << 8) | (armed ? 0x10000U : 0U);
+        bool changed = state != last_state || host.active_id != last_command;
+        if ((!APP_DIAGNOSTIC && changed) ||
+            (stage >= 1 && now - last_display >= 100 && !display_dirty)) {
+            last_state = state;
+            last_command = host.active_id;
+            last_display = now;
+            for (unsigned i = 0; i < 3; ++i)
+                if (displays.selected_mask & (1U << i)) {
+                    char text[48];
+                    snprintf(text, sizeof(text), "%u cmd %lu stage %u fault %u", i + 1,
+                             (unsigned long)host.active_id, (unsigned)arm.sequence.stage,
+                             (unsigned)arm.fault);
+                    (void)oled_clear(&displays, (OledId)i);
+                    (void)oled_text(&displays, (OledId)i, 0, 0, text);
+                    snprintf(text, sizeof(text), "armed %u config %lu", armed ? 1U : 0U,
+                             (unsigned long)app_diagnostics.configuration_bits);
+                    (void)oled_text(&displays, (OledId)i, 0, 16, text);
+                    snprintf(text, sizeof(text), "inputs %lu loop max %lu us",
+                             (unsigned long)app_diagnostics.stable_inputs,
+                             (unsigned long)app_diagnostics.max_loop_us);
+                    (void)oled_text(&displays, (OledId)i, 0, 32, text);
+                    display_dirty |= 0xffUL << (i * 8);
+                }
+        }
+        unsigned d = (display_cursor / 8) % 3, row = display_cursor % 8;
+        ++display_cursor;
+        if (display_dirty & (1UL << (d * 8 + row))) {
+            app_diagnostics.component_result[2 + d] =
+                oled_refresh_row(&displays, (OledId)d, (uint8_t)row);
+            display_dirty &= ~(1UL << (d * 8 + row));
+        }
+    }
+}
+static void supervise(uint32_t now) {
+    if (armed && now - lease_started >= lease_ms) {
+        fail(MOTION_TIMEOUT);
+        return;
+    }
+    for (unsigned i = 0; i < 2; ++i)
+        if (arm.joint[i] && arm.joint[i]->fault != MOTION_OK && arm.fault == MOTION_OK && armed) {
+            fail(arm.joint[i]->fault);
+            return;
+        }
+    if (arm.ef && arm.ef->enabled && arm.ef->result != MOTION_OK && arm.ef->result != MOTION_BUSY &&
+        arm.ef->result != MOTION_UNHOMED && arm.fault == MOTION_OK) {
+        fail(arm.ef->result);
+        return;
+    }
+    if (!host.active_id)
+        return;
+    motion_result_t r = MOTION_BUSY;
+    switch (active_op) {
+    case HP_STOP:
+    case HP_DISARM:
+        r = MOTION_OK;
+        for (unsigned i = 0; i < 2; ++i)
+            if (stop_mask & (1U << i)) {
+                QDDJoint_t *j = arm.joint[i];
+                unsigned expected = j->config.stop_policy == QDD_STOP_COAST ? MOTEUS_MODE_STOPPED
+                                    : j->config.stop_policy == QDD_STOP_BRAKE
+                                        ? MOTEUS_MODE_BRAKE
+                                        : MOTEUS_MODE_POSITION;
+                if (!j->stop_acknowledged || !j->motor ||
+                    qdd_feedback_age(j, now) >= j->config.feedback_timeout_ms || !j->output_valid ||
+                    now - j->output_ms >= j->config.feedback_timeout_ms ||
+                    !isfinite(j->output_velocity_rad_s) ||
+                    fabsf(j->output_velocity_rad_s) > j->config.velocity_tolerance_rad_s ||
+                    (j->motor && (j->motor->result.fault || j->motor->result.mode != expected ||
+                                  !isfinite(j->motor->result.velocity) ||
+                                  fabsf(j->motor->result.velocity) * 6.28318530718f /
+                                          j->config.motor_rev_per_joint_rev >
+                                      j->config.velocity_tolerance_rad_s)))
+                    r = MOTION_BUSY;
+            }
+        if (now - stop_started >= 2000U && r == MOTION_BUSY)
+            r = MOTION_TIMEOUT;
+        break;
+    case HP_HOME_Z:
+    case HP_MOVE_Z:
+        r = arm.ef->result;
+        break;
+    case HP_MOVE_JOINT:
+        r = qdd_status(arm.joint[active_axis], now);
+        break;
+    case HP_MOVE_XY:
+        r = scara_status(&arm, now);
+        break;
+    case HP_PICK_PLACE:
+        r = sequence_tick(&arm.sequence, now);
+        break;
+    default:
+        r = MOTION_INVALID;
+        break;
+    }
+    if (r != MOTION_BUSY) {
+        if (r != MOTION_OK && active_op != HP_STOP && active_op != HP_DISARM)
+            fail(r);
+        else
+            finish(r);
+    }
+}
+void app_init(void) {
+    CoreDebug->DEMCR |= CoreDebug_DEMCR_TRCENA_Msk;
+    DWT->CYCCNT = 0;
+    DWT->CTRL |= DWT_CTRL_CYCCNTENA_Msk;
+    board_config_t c;
+    board_config_load(&c);
+    scara_init(&arm, &c);
+    hp_init(&host, boot_token());
+    for (unsigned i = 0; i < 18; ++i)
+        app_diagnostics.component_result[i] = MOTION_NOT_CONFIGURED;
+    motion_result_t selection =
+        select_components(APP_DIAGNOSTIC ? APP_DIAGNOSTIC_MASK : c.production_mask);
+    ready = can_start();
+    if (!ready)
+        arm.fault = MOTION_COMM;
+    else if (selection != MOTION_OK)
+        arm.fault = selection;
+    last_cycles = DWT->CYCCNT;
+}
+void app_tick(void) {
+    uint32_t start = DWT->CYCCNT, now = HAL_GetTick(), gap = elapsed_us(start - last_cycles);
+    last_cycles = start;
+    if (gap > app_diagnostics.max_gap_us)
+        app_diagnostics.max_gap_us = gap;
+    if (gap > 20000U) {
+        ++app_diagnostics.loop_overruns;
+        if (armed)
+            fail(MOTION_TIMEOUT);
+    }
+    if (ready)
+        poll_can();
+    now = HAL_GetTick();
+    scara_tick(&arm, now);
+    now = HAL_GetTick();
+    supervise(now);
+    passive(now);
+    app_diagnostics.selected = selected;
+    app_diagnostics.stage = stage;
+    app_diagnostics.armed = armed;
+    app_diagnostics.fault = arm.fault;
+    app_diagnostics.active_id = host.active_id;
+    app_diagnostics.malformed = host.malformed_count;
+    app_diagnostics.duplicates = host.duplicate_count;
+    app_diagnostics.rejected = host.rejected_count;
+    app_diagnostics.sequence_stage = arm.sequence.stage;
+    app_diagnostics.configuration_bits =
+        (arm.config.wiring_confirmed ? 1U : 0U) | (arm.config.stop_plan_confirmed ? 2U : 0U) |
+        (arm.joint[0] && arm.joint[0]->configured ? 4U : 0U) |
+        (arm.joint[1] && arm.joint[1]->configured ? 8U : 0U) |
+        (arm.ef && arm.ef->configured ? 16U : 0U) |
+        (arm.ef && arm.ef->magnet_configured ? 32U : 0U) |
+        (arm.encoder[0].calibration.valid ? 64U : 0U) |
+        (arm.encoder[1].calibration.valid ? 128U : 0U) |
+        (arm.config.sequence.confirmed ? 256U : 0U) | (host.boot_token ? 512U : 0U);
+    for (unsigned i = 0; i < 2; ++i) {
+        app_diagnostics.feedback_age[i] = qdd_feedback_age(arm.joint[i], now);
+        app_diagnostics.encoder_raw[i] = arm.encoder[i].raw;
+        app_diagnostics.component_result[7 + i] = arm.encoder[i].result;
+        if (arm.joint[i]) {
+            app_diagnostics.component_result[i] = qdd_status(arm.joint[i], now);
+            app_diagnostics.motor_rx[i] = arm.joint[i]->motor->rx_count;
+            app_diagnostics.motor_bad_rx[i] = arm.joint[i]->motor->invalid_rx_count;
+            app_diagnostics.motor_mode[i] = arm.joint[i]->motor->result.mode;
+            app_diagnostics.motor_fault[i] = arm.joint[i]->motor->result.fault;
+        }
+    }
+    uint32_t duration = elapsed_us(DWT->CYCCNT - start);
+    if (duration > app_diagnostics.max_loop_us)
+        app_diagnostics.max_loop_us = duration;
+}

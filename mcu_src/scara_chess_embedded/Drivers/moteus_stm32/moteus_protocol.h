@@ -183,6 +183,7 @@ static inline uint8_t moteus_read_opcode(moteus_resolution_t res, uint8_t count)
 typedef struct {
     uint8_t data[64];   /**< Frame data buffer */
     size_t pos;         /**< Current write position */
+    bool overflow;
 } moteus_frame_builder_t;
 
 /**
@@ -191,6 +192,7 @@ typedef struct {
 static inline void moteus_frame_init(moteus_frame_builder_t* fb)
 {
     fb->pos = 0;
+    fb->overflow = false;
 }
 
 /**
@@ -198,7 +200,7 @@ static inline void moteus_frame_init(moteus_frame_builder_t* fb)
  */
 static inline bool moteus_frame_add_byte(moteus_frame_builder_t* fb, uint8_t byte)
 {
-    if (fb->pos >= 64) return false;
+    if (fb->pos >= 64) { fb->overflow = true; return false; }
     fb->data[fb->pos++] = byte;
     return true;
 }
@@ -215,7 +217,7 @@ static inline bool moteus_frame_add_register(moteus_frame_builder_t* fb, uint16_
     if (reg < 0x80) {
         return moteus_frame_add_byte(fb, (uint8_t)reg);
     } else {
-        if (fb->pos + 2 > 64) return false;
+        if (fb->pos + 2 > 64) { fb->overflow = true; return false; }
         fb->data[fb->pos++] = 0x80 | (reg & 0x7F);
         fb->data[fb->pos++] = (reg >> 7) & 0x7F;
         return true;
@@ -235,7 +237,7 @@ static inline bool moteus_frame_add_int8(moteus_frame_builder_t* fb, int8_t valu
  */
 static inline bool moteus_frame_add_int16(moteus_frame_builder_t* fb, int16_t value)
 {
-    if (fb->pos + 2 > 64) return false;
+    if (fb->pos + 2 > 64) { fb->overflow = true; return false; }
     fb->data[fb->pos++] = value & 0xFF;
     fb->data[fb->pos++] = (value >> 8) & 0xFF;
     return true;
@@ -246,7 +248,7 @@ static inline bool moteus_frame_add_int16(moteus_frame_builder_t* fb, int16_t va
  */
 static inline bool moteus_frame_add_int32(moteus_frame_builder_t* fb, int32_t value)
 {
-    if (fb->pos + 4 > 64) return false;
+    if (fb->pos + 4 > 64) { fb->overflow = true; return false; }
     fb->data[fb->pos++] = value & 0xFF;
     fb->data[fb->pos++] = (value >> 8) & 0xFF;
     fb->data[fb->pos++] = (value >> 16) & 0xFF;
@@ -259,7 +261,7 @@ static inline bool moteus_frame_add_int32(moteus_frame_builder_t* fb, int32_t va
  */
 static inline bool moteus_frame_add_float(moteus_frame_builder_t* fb, float value)
 {
-    if (fb->pos + 4 > 64) return false;
+    if (fb->pos + 4 > 64) { fb->overflow = true; return false; }
     union { float f; uint32_t u; } conv;
     conv.f = value;
     fb->data[fb->pos++] = conv.u & 0xFF;

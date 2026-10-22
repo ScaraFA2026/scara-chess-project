@@ -21,7 +21,7 @@ static OledStatus status_of(HAL_StatusTypeDef status) {
 }
 static OledStatus check(OledBank *bank, OledId id) {
     if (bank == NULL || (unsigned)id >= OLED_COUNT) return OLED_INVALID_ARGUMENT;
-    return bank->ready ? OLED_OK : OLED_NOT_READY;
+    return bank->ready && (bank->selected_mask & (1U << id)) ? OLED_OK : OLED_NOT_READY;
 }
 #define CHECK_DISPLAY() do { OledStatus s = check(bank, id); if (s != OLED_OK) return s; } while (0)
 
@@ -48,6 +48,11 @@ static uint8_t spi_callback(u8x8_t *u8x8, uint8_t msg, uint8_t arg, void *data) 
         return 1;
     case U8X8_MSG_BYTE_SEND:
         if (arg == 0U) return 1;
+        if (display->transfer_budget_ms != 0U &&
+            (uint32_t)(HAL_GetTick() - display->transfer_started_ms) >= display->transfer_budget_ms) {
+            display->last_hal_status = HAL_TIMEOUT;
+            return 0;
+        }
         display->last_hal_status = HAL_SPI_Transmit(bank->config.spi,
                             (uint8_t *)data, arg, bank->config.timeout_ms);
         return display->last_hal_status == HAL_OK;
@@ -76,7 +81,10 @@ static uint8_t gpio_callback(u8x8_t *u8x8, uint8_t msg, uint8_t arg, void *data)
 }
 
 OledStatus oled_init(OledBank *bank, const OledConfig *config) {
-    if (bank == NULL || config == NULL || config->spi == NULL ||
+    return oled_init_mask(bank, config, 7U);
+}
+OledStatus oled_init_mask(OledBank *bank, const OledConfig *config, uint8_t mask) {
+    if (mask == 0U || (mask & ~7U) || bank == NULL || config == NULL || config->spi == NULL ||
         config->timeout_ms == 0U || !pin_valid(config->dc) || !pin_valid(config->reset))
         return OLED_INVALID_ARGUMENT;
     /* Allow caller to pass &bank->config when reinitializing. */
@@ -89,6 +97,7 @@ OledStatus oled_init(OledBank *bank, const OledConfig *config) {
     }
     memset(bank, 0, sizeof(*bank));
     bank->config = copy;
+    bank->selected_mask = mask;
     deselect_all(bank);
     pin_write(copy.dc, false);
     pin_write(copy.reset, true);
@@ -98,6 +107,7 @@ OledStatus oled_init(OledBank *bank, const OledConfig *config) {
     pin_write(copy.reset, true);
     HAL_Delay(100);
     for (unsigned i = 0; i < OLED_COUNT; ++i) {
+        if (!(mask & (1U << i))) continue;
         OledDisplay *d = &bank->displays[i];
         d->bank = bank;
         d->id = (OledId)i;
@@ -191,7 +201,10 @@ OledStatus oled_refresh(OledBank *bank, OledId id) {
     deselect_all(bank); return status_of(d->last_hal_status);
 }
 OledStatus oled_refresh_all(OledBank *bank) {
+    if (bank == NULL) return OLED_INVALID_ARGUMENT;
+    if (!bank->ready || bank->selected_mask == 0U) return OLED_NOT_READY;
     for (unsigned i = 0; i < OLED_COUNT; ++i) {
+        if (!(bank->selected_mask & (1U << i))) continue;
         OledStatus s = oled_refresh(bank, (OledId)i); if (s != OLED_OK) return s;
     }
     return OLED_OK;
@@ -205,4 +218,17 @@ OledStatus oled_set_power(OledBank *bank, OledId id, bool on) {
     CHECK_DISPLAY(); OledDisplay *d = &bank->displays[id];
     d->last_hal_status = HAL_OK; u8g2_SetPowerSave(&d->graphics, on ? 0 : 1);
     deselect_all(bank); return status_of(d->last_hal_status);
+}
+
+OledStatus oled_refresh_row(OledBank *bank, OledId id, uint8_t row) {
+    CHECK_DISPLAY();
+    if (row >= 8U) return OLED_INVALID_ARGUMENT;
+    OledDisplay *d = &bank->displays[id];
+    d->last_hal_status = HAL_OK;
+    d->transfer_started_ms = HAL_GetTick();
+    d->transfer_budget_ms = OLED_ROW_BUDGET_MS;
+    u8g2_UpdateDisplayArea(&d->graphics, 0, row, 32, 1);
+    d->transfer_budget_ms = 0U;
+    deselect_all(bank);
+    return status_of(d->last_hal_status);
 }

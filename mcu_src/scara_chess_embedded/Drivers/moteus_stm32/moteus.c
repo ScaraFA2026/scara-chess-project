@@ -23,7 +23,7 @@ HAL_StatusTypeDef moteus_can_transmit(FDCAN_HandleTypeDef* hfdcan,
 
 static moteus_motor_t motor_pool[MOTEUS_MAX_MOTORS];
 static moteus_motor_t* motor_registry[128] = {NULL};  /* Index by motor ID */
-static uint8_t motors_allocated = 0;
+
 
 /* ============================================================================
  * Initialization
@@ -37,15 +37,14 @@ moteus_motor_t* moteus_init(FDCAN_HandleTypeDef* hfdcan, uint8_t motor_id)
 
     /* Check if already registered */
     if (motor_registry[motor_id] != NULL) {
-        return motor_registry[motor_id];  /* Return existing instance */
+        return motor_registry[motor_id]->hfdcan == hfdcan ? motor_registry[motor_id] : NULL;
     }
 
-    /* Allocate from pool */
-    if (motors_allocated >= MOTEUS_MAX_MOTORS) {
-        return NULL;  /* Pool exhausted */
+    moteus_motor_t* motor = NULL;
+    for (unsigned i = 0; i < MOTEUS_MAX_MOTORS; ++i) {
+        if (!motor_pool[i].registered) { motor = &motor_pool[i]; break; }
     }
-
-    moteus_motor_t* motor = &motor_pool[motors_allocated++];
+    if (!motor) return NULL;
 
     /* Initialize motor instance */
     memset(motor, 0, sizeof(moteus_motor_t));
@@ -94,7 +93,7 @@ void moteus_deinit(moteus_motor_t* motor)
     }
 
     motor->registered = false;
-    /* Note: We don't actually free from the pool - just unregister */
+    memset(motor, 0, sizeof(*motor));
 }
 
 /* ============================================================================
@@ -1023,50 +1022,44 @@ HAL_StatusTypeDef moteus_send_raw(moteus_motor_t* motor,
  * ============================================================================ */
 
 void moteus_process_rx(const FDCAN_RxHeaderTypeDef* header,
-                        const uint8_t* data,
-                        uint32_t data_len)
+                        const uint8_t* data, uint32_t data_len)
 {
-    if (header == NULL || data == NULL || data_len == 0) {
-        return;
-    }
-
-    /* Note: We accept both standard and extended ID frames.
-     * Moteus responses with small IDs (e.g., 0x100) may be received
-     * as standard ID frames by the hardware even though Moteus uses
-     * extended IDs. The ID parsing works correctly either way. */
-
-    /* Extract source ID (the motor that sent this response) */
-    uint8_t source_id = moteus_get_source_id(header->Identifier);
-
-    /* Look up motor instance */
-    moteus_motor_t* motor = moteus_get_motor_by_id(source_id);
-    if (motor == NULL) {
-        return;  /* Unknown motor, ignore */
-    }
-
-    /* Store raw frame data for later parsing (GPIO, analog, diagnostic, etc.) */
-    uint8_t copy_len = (data_len < 64) ? data_len : 64;
-    memcpy(motor->rx_frame_data, data, copy_len);
-    motor->rx_frame_len = copy_len;
-
-    /* Mark response received (even if parse fails - raw data is available) */
-    motor->response_received = true;
-    motor->rx_count++;
-
-    /* Try to parse as standard query response */
+    if (!header || !data || data_len == 0 || data_len > 64 ||
+        header->RxFrameType != FDCAN_DATA_FRAME ||
+        (header->Identifier >> 16) != MOTEUS_CAN_PREFIX ||
+        moteus_get_dest_id(header->Identifier) != MOTEUS_SOURCE_ID ||
+        moteus_is_reply_requested(header->Identifier)) return;
+    /* Standard and extended frames are both allowed by the moteus protocol. */
+    moteus_motor_t* motor = moteus_get_motor_by_id(moteus_get_source_id(header->Identifier));
+    if (!motor) return;
     moteus_result_t result;
-    int parse_result = moteus_parse_response(data, data_len, &result);
-
-    if (parse_result == MOTEUS_OK) {
-        /* Update last known state for standard responses */
-        motor->result = result;
-
-        /* Invoke callback (if registered) for standard responses only */
-        if (motor->response_cb != NULL) {
-            motor->response_cb(motor, &result, motor->response_user_data);
-        }
+    int parsed = moteus_parse_response(data, data_len, &result);
+    uint32_t required = 0;
+    const moteus_query_resolution_t *q = &motor->query_res;
+    if (q->mode != MOTEUS_RES_IGNORE) required |= 1UL << MOTEUS_REG_Q_MODE;
+    if (q->position != MOTEUS_RES_IGNORE) required |= 1UL << MOTEUS_REG_Q_POSITION;
+    if (q->velocity != MOTEUS_RES_IGNORE) required |= 1UL << MOTEUS_REG_Q_VELOCITY;
+    if (q->torque != MOTEUS_RES_IGNORE) required |= 1UL << MOTEUS_REG_Q_TORQUE;
+    if (q->q_current != MOTEUS_RES_IGNORE) required |= 1UL << MOTEUS_REG_Q_Q_CURRENT;
+    if (q->d_current != MOTEUS_RES_IGNORE) required |= 1UL << MOTEUS_REG_Q_D_CURRENT;
+    if (q->voltage != MOTEUS_RES_IGNORE) required |= 1UL << MOTEUS_REG_Q_VOLTAGE;
+    if (q->temperature != MOTEUS_RES_IGNORE) required |= 1UL << MOTEUS_REG_Q_TEMPERATURE;
+    if (q->fault != MOTEUS_RES_IGNORE) required |= 1UL << MOTEUS_REG_Q_FAULT;
+    if (parsed != MOTEUS_OK || (result.valid_fields & required) != required ||
+        (q->position != MOTEUS_RES_IGNORE && !isfinite(result.position)) ||
+        (q->velocity != MOTEUS_RES_IGNORE && !isfinite(result.velocity))) {
+        motor->invalid_rx_count++;
+        motor->last_error = MOTEUS_ERR_INVALID_FRAME;
+        return; /* Never release a waiter using an older result. */
     }
-    /* Non-standard responses (diagnostic, etc.) are handled via raw frame data */
+    memcpy(motor->rx_frame_data, data, data_len);
+    motor->rx_frame_len = (uint8_t)data_len;
+    motor->result = result;
+    motor->last_error = MOTEUS_OK;
+    motor->last_rx_ms = HAL_GetTick();
+    motor->rx_count++;
+    motor->response_received = true; /* Publish after the sample is complete. */
+    if (motor->response_cb) motor->response_cb(motor, &result, motor->response_user_data);
 }
 
 bool moteus_poll(moteus_motor_t* motor)
