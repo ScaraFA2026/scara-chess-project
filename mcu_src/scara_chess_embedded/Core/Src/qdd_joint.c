@@ -30,17 +30,31 @@ static bool finite_float(double value, float *out)
     *out = (float)value;
     return isfinite(*out);
 }
+static bool joint_position_exact(const qdd_config_t *c, float motor, double *rad)
+{
+    *rad = ((double)motor - c->motor_zero_rev) * TWO_PI_D /
+           c->motor_rev_per_joint_rev * c->direction;
+    return isfinite(*rad) && fabs(*rad) <= FLT_MAX;
+}
 static bool joint_position(const qdd_config_t *c, float motor, float *rad)
 {
-    return finite_float(((double)motor - c->motor_zero_rev) * TWO_PI_D /
-                        c->motor_rev_per_joint_rev * c->direction, rad);
+    double exact;
+    return joint_position_exact(c, motor, &exact) && finite_float(exact, rad);
 }
 static bool motor_position(const qdd_config_t *c, float rad, float *motor)
 {
-    float roundtrip;
-    return finite_float((double)c->motor_zero_rev + (double)c->direction * rad *
-                        c->motor_rev_per_joint_rev / TWO_PI_D, motor) &&
-        joint_position(c, *motor, &roundtrip) &&
+    double roundtrip;
+    if (!finite_float((double)c->motor_zero_rev + (double)c->direction * rad *
+                      c->motor_rev_per_joint_rev / TWO_PI_D, motor) ||
+        !joint_position_exact(c, *motor, &roundtrip)) return false;
+    if (roundtrip < c->min_rad || roundtrip > c->max_rad) {
+        /* Nearest rounding can cross an inclusive endpoint. Try the adjacent
+         * motor float toward the interval interior without widening limits. */
+        bool increase = (roundtrip < c->min_rad) == (c->direction > 0);
+        *motor = nextafterf(*motor, increase ? INFINITY : -INFINITY);
+        if (!joint_position_exact(c, *motor, &roundtrip)) return false;
+    }
+    return roundtrip >= c->min_rad && roundtrip <= c->max_rad &&
         fabs((double)roundtrip - rad) <= c->position_tolerance_rad;
 }
 static bool motor_rate(const qdd_config_t *c, float rate, float *motor)
@@ -71,6 +85,29 @@ static bool config_valid(const qdd_config_t *c)
         motor_position(c, c->min_rad, &converted) &&
         motor_position(c, c->max_rad, &converted);
 }
+static void observe_feedback(moteus_motor_t *motor, const moteus_result_t *r, void *user)
+{
+    QDDJoint_t *j = user;
+    if (!j || !j->allocated || j->motor != motor) return;
+    motion_result_t fault = MOTION_OK;
+    if (qdd_controller_faulted(r->mode, r->fault)) fault = MOTION_DEVICE_FAULT;
+    else if (j->configured && (j->is_busy || j->holding)) {
+        double measured;
+        if (!joint_position_exact(&j->config, r->position, &measured) ||
+            measured < j->config.min_rad || measured > j->config.max_rad) fault = MOTION_INVALID;
+        if (fault == MOTION_OK && !j->stop_pending &&
+            (j->is_busy || (j->holding && j->calibrated))) {
+            if (r->mode == MOTEUS_MODE_POSITION) j->controller_position_seen = true;
+            else if (j->controller_position_seen ||
+                     HAL_GetTick() - j->start_ms >= j->config.feedback_timeout_ms)
+                fault = MOTION_DEVICE_FAULT;
+        }
+    }
+    /* Foreground RX may publish several samples before dispatch/tick. Preserve
+     * the first controller/bounds/mode violation without actuating here.
+     * Encoder agreement remains checked after scheduled encoder acquisition. */
+    if (j->observed_fault == MOTION_OK) j->observed_fault = fault;
+}
 QDDJoint_t *qdd_joint_init(FDCAN_HandleTypeDef *can, uint32_t id,
     GPIO_TypeDef *encoder_port, uint16_t encoder_pin,
     GPIO_TypeDef *hall_port, uint16_t hall_pin, uint8_t legacy_gear_ratio)
@@ -88,6 +125,7 @@ QDDJoint_t *qdd_joint_init(FDCAN_HandleTypeDef *can, uint32_t id,
         j->hall_gpio_type = hall_port; j->hall_pin = hall_pin;
         j->config = qdd_config_unset();
         j->target_rad = j->measured_rad = j->output_rad = j->output_velocity_rad_s = NAN;
+        moteus_set_response_callback(j->motor, observe_feedback, j);
         moteus_query_resolution_t query = {0};
         query.mode = query.fault = MOTEUS_RES_INT8;
         query.position = query.velocity = MOTEUS_RES_FLOAT;
@@ -122,7 +160,8 @@ void qdd_set_reference_valid(QDDJoint_t *j, bool valid)
         if (j->fault == MOTION_OK) j->fault = MOTION_UNHOMED;
     }
     if (j) j->calibrated = valid && j->allocated && j->configured && j->output_valid &&
-        j->fault == MOTION_OK && !j->holding && !j->is_busy && !j->stop_pending;
+        j->fault == MOTION_OK && j->observed_fault == MOTION_OK &&
+        !j->holding && !j->is_busy && !j->stop_pending;
 }
 void qdd_set_output_feedback(QDDJoint_t *j, float rad, uint32_t now, bool valid)
 {
@@ -141,7 +180,7 @@ uint32_t qdd_feedback_age(const QDDJoint_t *j, uint32_t now)
 }
 /* RX may publish a sample before the next qdd_tick (including before host
  * dispatch). Never mix its mode/fault with the previous cached position. */
-static motion_result_t motor_feedback(const QDDJoint_t *j, uint32_t now, float *rad)
+static motion_result_t motor_feedback(const QDDJoint_t *j, uint32_t now, double *rad)
 {
     if (!j->motor || !j->motor->registered) return MOTION_COMM;
     if (j->motor->last_error == MOTEUS_ERR_INVALID_FRAME ||
@@ -152,29 +191,66 @@ static motion_result_t motor_feedback(const QDDJoint_t *j, uint32_t now, float *
         !isfinite(r->position) || !isfinite(r->velocity)) return MOTION_COMM;
     if (qdd_controller_faulted(r->mode, r->fault))
         return MOTION_DEVICE_FAULT;
-    if (!joint_position(&j->config, r->position, rad) ||
+    if (!joint_position_exact(&j->config, r->position, rad) ||
         *rad < j->config.min_rad || *rad > j->config.max_rad) return MOTION_INVALID;
     return MOTION_OK;
 }
-static motion_result_t healthy(const QDDJoint_t *j, uint32_t now)
+static motion_result_t healthy(const QDDJoint_t *j, uint32_t now, double *motor_rad)
 {
     if (!j || !j->allocated) return MOTION_INVALID;
     if (j->fault != MOTION_OK) return j->fault;
+    if (j->observed_fault != MOTION_OK) return j->observed_fault;
     if (!j->configured) return MOTION_NOT_CONFIGURED;
     if (!j->calibrated) return MOTION_UNHOMED;
-    float measured;
+    double measured;
     motion_result_t feedback = motor_feedback(j, now, &measured);
     if (feedback != MOTION_OK) return feedback;
     if (!j->output_valid || now - j->output_ms >= j->config.feedback_timeout_ms) return MOTION_STALE;
     if (!isfinite(j->output_rad) ||
         j->output_rad < j->config.min_rad || j->output_rad > j->config.max_rad) return MOTION_INVALID;
-    if (fabs((double)measured - j->output_rad) > j->config.feedback_agreement_rad) return MOTION_DEVICE_FAULT;
+    if (fabs(measured - j->output_rad) > j->config.feedback_agreement_rad) return MOTION_DEVICE_FAULT;
+    if (motor_rad) *motor_rad = measured;
     return MOTION_OK;
+}
+/* Keep pre-dispatch validation and the next tick's active fault predicates
+ * identical. The caller supplies freshness before tick consumes the sample. */
+static bool monitors_active(const QDDJoint_t *j)
+{
+    return j && (j->is_busy ||
+        (j->holding && j->calibrated && j->fault == MOTION_OK && !j->stop_pending));
+}
+static motion_result_t active_check(const QDDJoint_t *j, uint32_t now,
+    bool fresh, double *motor_rad)
+{
+    double measured;
+    motion_result_t r = healthy(j, now, &measured);
+    if (r != MOTION_OK) return r;
+    if (j->is_busy && now - j->start_ms >= j->config.motion_timeout_ms)
+        return MOTION_TIMEOUT;
+    if (fresh && j->motor->result.mode != MOTEUS_MODE_POSITION &&
+        (j->controller_position_seen || now - j->start_ms >= j->config.feedback_timeout_ms))
+        return MOTION_DEVICE_FAULT;
+    if (!j->is_busy && fresh &&
+        (fabsf(j->output_rad - j->target_rad) > j->config.position_tolerance_rad ||
+         fabs(measured - j->target_rad) > j->config.position_tolerance_rad))
+        return MOTION_DEVICE_FAULT;
+    if (motor_rad) *motor_rad = measured;
+    return MOTION_OK;
+}
+motion_result_t qdd_validate_active(const QDDJoint_t *j, uint32_t now)
+{
+    if (!j || !j->allocated) return MOTION_INVALID;
+    if (j->fault != MOTION_OK) return j->fault;
+    if (j->observed_fault != MOTION_OK) return j->observed_fault;
+    if (j->motor && j->motor->invalid_rx_count != j->consumed_invalid_rx)
+        return MOTION_COMM;
+    if (!monitors_active(j)) return MOTION_OK;
+    return active_check(j, now, j->motor && j->motor->rx_count != j->consumed_rx, NULL);
 }
 motion_result_t qdd_preflight(const QDDJoint_t *j, float rad, uint32_t now)
 {
     if (!isfinite(rad)) return MOTION_INVALID;
-    motion_result_t r = healthy(j, now);
+    motion_result_t r = healthy(j, now, NULL);
     if (r != MOTION_OK) return r;
     if (j->is_busy || j->stop_pending) return MOTION_BUSY;
     if (rad < j->config.min_rad || rad > j->config.max_rad) return MOTION_INVALID;
@@ -230,11 +306,11 @@ motion_result_t qdd_stop(QDDJoint_t *j, uint32_t now)
         /* Never energize a passive motor to stop it. If feedback is invalid,
          * stop renewing commands: the finite controller watchdog applies. */
         if (!was_holding) return MOTION_OK;
-        float measured;
+        double measured;
         motion_result_t feedback = motor_feedback(j, now, &measured);
         if (feedback != MOTION_OK) return feedback;
         if (j->motor->result.mode != MOTEUS_MODE_POSITION) return MOTION_DEVICE_FAULT;
-        j->target_rad = j->measured_rad = measured;
+        j->target_rad = j->measured_rad = (float)measured;
         s = send_target(j, now);
         j->holding = (s == HAL_OK);
     } else if (j->config.stop_policy == QDD_STOP_BRAKE) s = moteus_begin_brake(j->motor);
@@ -254,6 +330,7 @@ static void fail(QDDJoint_t *j, motion_result_t fault, uint32_t now)
 void qdd_tick(QDDJoint_t *j, uint32_t now)
 {
     if (!j || !j->allocated) return;
+    if (j->observed_fault != MOTION_OK) fail(j, j->observed_fault, now);
     if (j->motor->invalid_rx_count != j->consumed_invalid_rx) {
         j->consumed_invalid_rx = j->motor->invalid_rx_count;
         if (j->holding || j->is_busy) fail(j, MOTION_COMM, now);
@@ -283,22 +360,17 @@ void qdd_tick(QDDJoint_t *j, uint32_t now)
             }
         }
     }
-    if (j->is_busy || (j->holding && j->calibrated && j->fault == MOTION_OK && !j->stop_pending)) {
-        motion_result_t r = healthy(j, now);
+    if (monitors_active(j)) {
+        double measured;
+        motion_result_t r = active_check(j, now, fresh, &measured);
         if (r != MOTION_OK) fail(j, r, now);
-        else if (j->is_busy && now - j->start_ms >= j->config.motion_timeout_ms) fail(j, MOTION_TIMEOUT, now);
-        else if (fresh && j->motor->result.mode != MOTEUS_MODE_POSITION &&
-            (j->controller_position_seen || now - j->start_ms >= j->config.feedback_timeout_ms)) fail(j, MOTION_DEVICE_FAULT, now);
-        else if (!j->is_busy && fresh &&
-            (fabsf(j->output_rad - j->target_rad) > j->config.position_tolerance_rad ||
-             fabsf(j->measured_rad - j->target_rad) > j->config.position_tolerance_rad)) fail(j, MOTION_DEVICE_FAULT, now);
         else if (fresh && j->is_busy && j->motor->result.mode == MOTEUS_MODE_POSITION &&
                  j->output_sequence != j->settled_output_sequence) {
             j->controller_position_seen = true;
             j->settled_output_sequence = j->output_sequence;
             double velocity = fabs((double)j->motor->result.velocity) * TWO_PI_D / j->config.motor_rev_per_joint_rev;
             if (fabsf(j->output_rad - j->target_rad) <= j->config.position_tolerance_rad &&
-                fabsf(j->measured_rad - j->target_rad) <= j->config.position_tolerance_rad &&
+                fabs(measured - j->target_rad) <= j->config.position_tolerance_rad &&
                 velocity <= j->config.velocity_tolerance_rad_s &&
                 isfinite(j->output_velocity_rad_s) &&
                 fabsf(j->output_velocity_rad_s) <= j->config.velocity_tolerance_rad_s) {
@@ -312,7 +384,7 @@ void qdd_tick(QDDJoint_t *j, uint32_t now)
     uint32_t period = j->configured ? j->config.command_period_ms : 20U;
     if (now - j->last_tx_ms < period) return;
     HAL_StatusTypeDef sent;
-    float hold_measured;
+    double hold_measured;
     bool maintain_hold = j->holding && motor_feedback(j, now, &hold_measured) == MOTION_OK &&
         (j->motor->result.mode == MOTEUS_MODE_POSITION ||
         (j->is_busy && !j->controller_position_seen && now - j->start_ms < j->config.feedback_timeout_ms));
@@ -322,7 +394,7 @@ void qdd_tick(QDDJoint_t *j, uint32_t now)
 }
 motion_result_t qdd_status(const QDDJoint_t *j, uint32_t now)
 {
-    motion_result_t r = healthy(j, now);
+    motion_result_t r = monitors_active(j) ? qdd_validate_active(j, now) : healthy(j, now, NULL);
     return r == MOTION_OK && (j->is_busy || j->stop_pending) ? MOTION_BUSY : r;
 }
 motion_result_t qdd_recover(QDDJoint_t *j, uint32_t now)
@@ -330,11 +402,11 @@ motion_result_t qdd_recover(QDDJoint_t *j, uint32_t now)
     if (!j || !j->allocated) return MOTION_INVALID;
     if (!j->configured) return MOTION_NOT_CONFIGURED;
     if (j->is_busy || j->stop_pending || j->holding) return MOTION_BUSY;
-    float measured;
+    double measured;
     motion_result_t feedback = motor_feedback(j, now, &measured);
     if (feedback != MOTION_OK) return feedback;
     if (j->motor->result.mode != MOTEUS_MODE_STOPPED || j->motor->result.fault != 0) return MOTION_DEVICE_FAULT;
-    j->fault = MOTION_OK; j->calibrated = false;
+    j->fault = j->observed_fault = MOTION_OK; j->calibrated = false;
     return MOTION_OK;
 }
 void qdd_joint_destroy(QDDJoint_t *j)
@@ -345,7 +417,7 @@ void qdd_joint_destroy(QDDJoint_t *j)
 void qdd_calibrate(QDDJoint_t *j) { qdd_set_reference_valid(j, false); }
 bool qdd_read_pos(QDDJoint_t *j, float *rev)
 {
-    if (!rev || healthy(j, HAL_GetTick()) != MOTION_OK) return false;
+    if (!rev || healthy(j, HAL_GetTick(), NULL) != MOTION_OK) return false;
     *rev = j->output_rad / TWO_PI_F; return true;
 }
 bool qdd_send_pos_block(QDDJoint_t *j, float rev)

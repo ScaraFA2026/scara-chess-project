@@ -42,7 +42,7 @@ typedef struct __QDDJoint {
     uint32_t last_feedback_ms, last_tx_ms, start_ms, consumed_rx, consumed_invalid_rx;
     uint32_t stop_started_ms, stop_rx_count;
     uint8_t settled_samples;
-    motion_result_t fault;
+    motion_result_t fault, observed_fault;
 } QDDJoint_t;
 qdd_config_t qdd_config_unset(void);
 QDDJoint_t *qdd_joint_init(FDCAN_HandleTypeDef *, uint32_t,
@@ -54,6 +54,13 @@ void qdd_set_output_feedback(QDDJoint_t *, float radians, uint32_t now_ms, bool 
 motion_result_t qdd_preflight(const QDDJoint_t *, float radians, uint32_t now_ms);
 motion_result_t qdd_start(QDDJoint_t *, float radians, uint32_t now_ms);
 void qdd_tick(QDDJoint_t *, uint32_t now_ms);
+/* Read-only pre-dispatch check of latched faults and the next tick's active
+ * motion/normal calibrated HOLD predicates. OK means no rejection by this
+ * check, not motion completion or authorization. Does not require passive
+ * devices to be referenced, consume feedback, acknowledge STOP, or transmit.
+ * Post-STOP unreferenced HOLD
+ * remains governed by the stop supervisor and finite watchdog. */
+motion_result_t qdd_validate_active(const QDDJoint_t *, uint32_t now_ms);
 motion_result_t qdd_status(const QDDJoint_t *, uint32_t now_ms);
 motion_result_t qdd_stop(QDDJoint_t *, uint32_t now_ms);
 /* Recovery never establishes a reference or resumes motion. */
