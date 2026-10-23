@@ -527,10 +527,15 @@ static void supervise(uint32_t now) {
             fail(arm.joint[i]->fault);
             return;
         }
-    if (arm.ef && arm.ef->enabled && arm.ef->result != MOTION_OK && arm.ef->result != MOTION_BUSY &&
-        arm.ef->result != MOTION_UNHOMED && arm.fault == MOTION_OK) {
-        fail(arm.ef->result);
-        return;
+    if (arm.ef && arm.ef->enabled && arm.fault == MOTION_OK) {
+        /* A successful SPI job can cross a deadline after the EF tick.
+         * Validate selected Z at the updated time before the FSM can actuate. */
+        motion_result_t fault = (selected & COMPONENT_Z)
+            ? end_effector_validate_active(arm.ef, now) : arm.ef->result;
+        if (fault != MOTION_OK && fault != MOTION_BUSY && fault != MOTION_UNHOMED) {
+            fail(fault);
+            return;
+        }
     }
     if (!host.active_id)
         return;
