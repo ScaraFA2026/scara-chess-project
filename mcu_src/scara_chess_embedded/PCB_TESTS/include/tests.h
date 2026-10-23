@@ -1,19 +1,37 @@
 #ifndef PCB_TESTS_H
 #define PCB_TESTS_H
 
-/* Set to 1 to enable a test, or 0 to disable it. */
-#ifndef BUTTON_COMPONENT_TEST
-#define BUTTON_COMPONENT_TEST 1
+/* Keep test mode enabled even when all component tests are disabled.
+ * Set to 0 only when intentionally returning to the robot application. */
+#ifndef PCB_TEST_MODE
+#define PCB_TEST_MODE 1
 #endif
 
-/* Runs all implemented component tests together; currently buttons only. */
+/* Set to 1 to enable a test, or 0 to disable it. */
+#ifndef BUTTON_COMPONENT_TEST
+#define BUTTON_COMPONENT_TEST 0
+#endif
+
+#ifndef OLED_COMPONENT_TEST
+#define OLED_COMPONENT_TEST 1
+#endif
+
+/* Runs all implemented component tests together. */
 #ifndef COMPREHENSIVE_TEST
 #define COMPREHENSIVE_TEST 0
 #endif
 
 /**
+ * @ brief : Initialize enabled PCB tests once after peripheral and serial setup.
+ *           Call before the main loop because OLED initialization blocks.
+ * @ param : None.
+ * @ return : None. OLED initialization errors are printed to the serial terminal.
+ */
+void pcb_tests_init(void);
+
+/**
  * @ brief : Run one polling iteration of the enabled PCB component tests.
- *           Call every 20 ms from the main loop after GPIO and serial setup.
+ *           Call every 20 ms from the main loop after pcb_tests_init().
  *           This function adds no delays; the caller controls loop timing.
  * @ param : None.
  * @ return : None.

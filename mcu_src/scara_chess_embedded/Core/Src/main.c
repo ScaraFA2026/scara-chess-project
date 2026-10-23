@@ -21,7 +21,10 @@
 
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
+#include "tests.h"
+#if !PCB_TEST_MODE
 #include "scara_fsm.h"
+#endif
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -75,6 +78,7 @@ static void MX_TIM3_Init(void);
 
 /* Private user code ---------------------------------------------------------*/
 /* USER CODE BEGIN 0 */
+#if !PCB_TEST_MODE
 /* Poll RX FIFO1 once. Returns true and fills id/data/len if a frame was read. */
 bool FDCAN_PollFifo1(uint32_t* id, uint8_t* data, uint32_t* len)
 {
@@ -171,6 +175,7 @@ bool FDCAN_TestTx(void)
     return true;
 }
 
+#endif
 /* USER CODE END 0 */
 
 /**
@@ -211,6 +216,7 @@ int main(void)
   MX_TIM2_Init();
   MX_TIM3_Init();
   /* USER CODE BEGIN 2 */
+#if !PCB_TEST_MODE
   OLED_Init();
 
   if (HAL_FDCAN_ConfigGlobalFilter(&hfdcan1,
@@ -241,6 +247,7 @@ int main(void)
 
   HAL_FDCAN_ConfigTxDelayCompensation(&hfdcan1, 22, 0);
   HAL_FDCAN_EnableTxDelayCompensation(&hfdcan1);
+#endif
 
   /* USER CODE END 2 */
 
@@ -265,12 +272,15 @@ int main(void)
   /* USER CODE BEGIN WHILE */
 	  HAL_GPIO_WritePin(GPIOC, CS_J0_ENCODER_Pin | CS_J1_ENCODER_Pin |
 							   CS_J2_SETUP_Pin   | CS_SCREEN1_Pin, GPIO_PIN_SET);
-	  HAL_GPIO_WritePin(GPIOA, CS_SCREEN2_Pin | CS_SCREEN3_Pin, GPIO_PIN_SET);
+	  HAL_GPIO_WritePin(GPIOA, CS_SCREEN2_Pin | CS_SCREEN3_Pin | STEP_EF_CS_Pin,
+                       GPIO_PIN_SET);
 
 	  /* Keep the TMC2240 output stage disabled (EN is active low) until configured */
-	  HAL_GPIO_WritePin(STEP_EN_GPIO_Port, STEP_EN_Pin, GPIO_PIN_SET);
+	  HAL_GPIO_WritePin(STEP_J2_EN_GPIO_Port, STEP_J2_EN_Pin, GPIO_PIN_SET);
 
-
+#if PCB_TEST_MODE
+    pcb_tests_init();
+#else
 	if (moteus_can_init(&hfdcan1) != HAL_OK)
 	{
 		printf("FAILED TO START MOTEUS\n");
@@ -278,9 +288,14 @@ int main(void)
 	}
 
 	printf("starting fsm!\n");
+#endif
 	while(1)
 	  {
+#if PCB_TEST_MODE
+        pcb_tests_run();
+#else
 		run_fsm();
+#endif
 		HAL_Delay(20);
     /* USER CODE END WHILE */
 

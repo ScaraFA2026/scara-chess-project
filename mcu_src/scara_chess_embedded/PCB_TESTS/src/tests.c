@@ -4,6 +4,23 @@
 #include "button_test.h"
 #endif
 
+#if OLED_COMPONENT_TEST || COMPREHENSIVE_TEST
+#include "oled_test.h"
+#include <stdio.h>
+#endif
+
+void pcb_tests_init(void)
+{
+#if OLED_COMPONENT_TEST || COMPREHENSIVE_TEST
+    OledStatus status = oled_test_init();
+    if (status != OLED_OK) {
+        printf("OLED test failed (status %d). Reset to retry.\r\n", (int)status);
+    } else {
+        printf("OLED labels sent. Check Screen 1, Screen 2, and Screen 3.\r\n");
+    }
+#endif
+}
+
 void pcb_tests_run(void)
 {
 #if BUTTON_COMPONENT_TEST || COMPREHENSIVE_TEST
