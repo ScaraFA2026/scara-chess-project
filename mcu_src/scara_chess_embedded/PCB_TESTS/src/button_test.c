@@ -4,6 +4,7 @@
 #include <stdio.h>
 
 #define BUTTON_DEBOUNCE_MS 20U
+static uint8_t press_events;
 
 static ButtonTest buttons[] = {
     {
@@ -47,7 +48,15 @@ void button_test_run(void)
 
     for (size_t i = 0; i < sizeof(buttons) / sizeof(buttons[0]); ++i) {
         if (button_pressed(&buttons[i], now_ms)) {
+            press_events |= 1U << i;
             printf("%s", buttons[i].message);
         }
     }
+}
+
+uint8_t button_test_take_presses(void)
+{
+    uint8_t events = press_events;
+    press_events = 0;
+    return events;
 }

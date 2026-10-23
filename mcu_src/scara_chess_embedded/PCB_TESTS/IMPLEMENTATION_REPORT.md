@@ -149,3 +149,37 @@ Reference: https://www.adafruit.com/product/5648
 
 Host simulation passed single-pulse behavior, the 100 ms tick deadline, tick
 wraparound and shutdown without foreground polling. ARM compilation also passed.
+
+## Combined display and loop timing
+
+COMPREHENSIVE_TEST runs buttons, three OLEDs, the 90 LEDs, rotary encoder, both
+AS5048As, three Hall inputs, nonblocking QDD tests and the J2 stepper test.
+EF stepper and electromagnet require their own explicit flags even in this mode.
+Each enabled component can also run independently before trying this combined test.
+
+The button code still detects presses once; a read-and-clear event mask lets the
+combined test toggle display-only states. All three screens retain "Screen 1/2/3"
+and add "Button 1: ON/OFF", "Button 2: ON/OFF", and "LED: RED/GREEN/BLUE/WHITE/OFF".
+The LED text reports the commanded color, not optical feedback. No pause/chess
+state logic is introduced.
+
+A full SSD1362 refresh sends 8192 data bytes per screen, too much for one 20 ms
+iteration at the configured SPI speed. The combined display instead sends one
+128-by-8 pixel strip (512 data bytes plus commands) per iteration. Eighteen strips
+update all three status areas in about 360 ms when values stop changing. A rotating
+cursor prevents rapid changes from continually restarting updates at Screen 1.
+Initial full labels are sent before the timed loop. SPI errors disable updates.
+
+main.c waits against a 20 ms iteration deadline instead of adding HAL_Delay(20)
+after the work. SysTick keeps servicing the fast input/output hooks while it waits.
+Comprehensive mode prints maximum foreground duration and the number of iterations
+over 20 ms every five seconds using DWT cycle counts, including serial output.
+This is on-target instrumentation, not a claim that the budget has passed on hardware.
+Simultaneous serial messages or missing devices can cause overruns. ISR time during
+the call is included; startup and the idle wait are excluded.
+
+Host tests passed real U8g2 rendering and transport with labels preserved,
+512-byte partial updates, progress during repeated changes, and timeout shutdown.
+Button event tests passed bounce rejection, hold/release, simultaneous buttons,
+and read-clear behavior. Existing LED waveform and scheduling simulations passed
+again after the color getter was added. ARM compilation passed.

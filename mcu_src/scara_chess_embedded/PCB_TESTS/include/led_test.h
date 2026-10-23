@@ -13,6 +13,8 @@ typedef struct {
 
     /* Allows polling after initialization; cleared if a DMA error occurs. */
     bool enabled;
+    /* Name of the latest color submitted successfully to the LED driver. */
+    const char *color_name;
 } LedTest;
 
 /**
@@ -31,5 +33,12 @@ void led_test_init(void);
  * @ return : None. Colors and DMA errors are printed to the serial terminal.
  */
 void led_test_run(void);
+
+/**
+ * @ brief : Get the last commanded LED color for the combined status display.
+ * @ param : None.
+ * @ return : Static color name, or ERROR after a DMA failure.
+ */
+const char *led_test_color(void);
 
 #endif

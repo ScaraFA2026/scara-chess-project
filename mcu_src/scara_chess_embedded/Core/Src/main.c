@@ -293,11 +293,14 @@ int main(void)
 	while(1)
 	  {
 #if PCB_TEST_MODE
+        uint32_t loop_started = HAL_GetTick();
         pcb_tests_run();
+        /* HAL_Delay adds an extra tick; wait against the loop's own deadline. */
+        while ((uint32_t)(HAL_GetTick() - loop_started) < 20) __WFI();
 #else
 		run_fsm();
-#endif
 		HAL_Delay(20);
+#endif
     /* USER CODE END WHILE */
 
     /* USER CODE BEGIN 3 */

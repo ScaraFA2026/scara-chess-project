@@ -33,7 +33,7 @@
 #endif
 
 #ifndef COMPREHENSIVE_TEST
-/* Runs all implemented component tests together. */
+/* Runs implemented tests together; deferred EF motor and magnet remain opt-in. */
 #define COMPREHENSIVE_TEST 0
 #endif
 
@@ -70,7 +70,7 @@ void pcb_tests_init(void);
 /**
  * @ brief : Run one polling iteration of the enabled PCB component tests.
  *           Call every 20 ms from the main loop after pcb_tests_init().
- *           This function adds no delays; the caller controls loop timing.
+ *           The caller controls loop timing. QDD_BLOCKING_TEST can wait for CAN.
  * @ param : None.
  * @ return : None.
  */

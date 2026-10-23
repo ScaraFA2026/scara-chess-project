@@ -25,6 +25,7 @@ void led_test_init(void)
     leds.changed_at_ms = HAL_GetTick() - LED_TEST_INTERVAL_MS;
     leds.next_color = 0;
     leds.enabled = true;
+    leds.color_name = "OFF";
 }
 
 void led_test_run(void)
@@ -41,6 +42,7 @@ void led_test_run(void)
         ARGB_FillRGB(color[0], color[1], color[2]);
         status = ARGB_Show();
         if (status == ARGB_OK) {
+            leds.color_name = color_names[leds.next_color];
             printf("LED: %s\r\n", color_names[leds.next_color]);
             leds.changed_at_ms = now;
             leds.next_color = (leds.next_color + 1U) % (sizeof(colors) / sizeof(colors[0]));
@@ -51,4 +53,9 @@ void led_test_run(void)
         printf("LED test failed (DMA error). Reset to retry.\r\n");
         leds.enabled = false;
     }
+}
+
+const char *led_test_color(void)
+{
+    return leds.enabled ? leds.color_name : "ERROR";
 }

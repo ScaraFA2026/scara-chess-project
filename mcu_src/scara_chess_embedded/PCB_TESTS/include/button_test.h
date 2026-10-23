@@ -34,4 +34,11 @@ typedef struct {
  */
 void button_test_run(void);
 
+/**
+ * @ brief : Consume press events already detected by button_test_run().
+ * @ param : None.
+ * @ return : Bit 0 for Button 1 and bit 1 for Button 2, cleared after this call.
+ */
+uint8_t button_test_take_presses(void);
+
 #endif

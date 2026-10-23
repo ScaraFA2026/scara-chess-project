@@ -3,6 +3,11 @@
 #include "stepper_test.h"
 #include "magnet_test.h"
 
+#if COMPREHENSIVE_TEST
+static bool button_on[2];
+static uint32_t maximum_us, overruns, reported_at;
+#endif
+
 #if HALL_COMPONENT_TEST || COMPREHENSIVE_TEST
 #include "hall_test.h"
 #endif
@@ -30,6 +35,10 @@
 
 void pcb_tests_init(void)
 {
+#if COMPREHENSIVE_TEST
+    CoreDebug->DEMCR |= CoreDebug_DEMCR_TRCENA_Msk;
+    DWT->CTRL |= DWT_CTRL_CYCCNTENA_Msk;
+#endif
 #if MAGNET_COMPONENT_TEST
     magnet_test_init();
 #endif
@@ -68,6 +77,9 @@ void pcb_tests_init(void)
 
 void pcb_tests_run(void)
 {
+#if COMPREHENSIVE_TEST
+    uint32_t started = DWT->CYCCNT;
+#endif
 #if MAGNET_COMPONENT_TEST
     magnet_test_run();
 #endif
@@ -92,6 +104,21 @@ void pcb_tests_run(void)
 
 #if BUTTON_COMPONENT_TEST || COMPREHENSIVE_TEST
     button_test_run();
+#endif
+#if COMPREHENSIVE_TEST
+    uint8_t presses = button_test_take_presses();
+    if (presses & 1) button_on[0] = !button_on[0];
+    if (presses & 2) button_on[1] = !button_on[1];
+    oled_test_set_status(button_on[0], button_on[1], led_test_color());
+    oled_test_run();
+    if (HAL_GetTick() - reported_at >= 5000) {
+        reported_at = HAL_GetTick();
+        printf("PCB loop: max=%lu us, over-20ms=%lu (since reset)\r\n",
+               (unsigned long)maximum_us, (unsigned long)overruns);
+    }
+    uint32_t elapsed_us = (DWT->CYCCNT - started) / (SystemCoreClock / 1000000U);
+    if (elapsed_us > maximum_us) maximum_us = elapsed_us;
+    if (elapsed_us > 20000) ++overruns;
 #endif
 }
 
