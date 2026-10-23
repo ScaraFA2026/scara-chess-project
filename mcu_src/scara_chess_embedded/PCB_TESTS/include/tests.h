@@ -20,6 +20,10 @@
 #define LED_COMPONENT_TEST 1
 #endif
 
+#ifndef HALL_COMPONENT_TEST
+#define HALL_COMPONENT_TEST 0
+#endif
+
 #ifndef AS5048A_COMPONENT_TEST
 #define AS5048A_COMPONENT_TEST 0
 #endif

@@ -31,3 +31,19 @@ The small C transport in Drivers/as5048a_stm32 is adapted from a GitHub MIT driv
 its provenance and local changes are documented there. Tests cover both chip
 selects, response pipelining, corrupt parity, stuck-low/high MISO, timeout cleanup,
 and absence of register writes. These are simulated protocol tests, not hardware proof.
+
+## Digital Hall sensors
+
+J0=PA4, J1=PC3 and J2=PC2 are active-low digital inputs with 3.3 V internal
+pull-ups. J0 was incorrectly configured as a driven output; main.c and the .ioc
+now agree on input mode. No pin assignments changed. The test reports initial
+states and changes after a 20 ms stability interval, with no automatic motor action.
+
+The supplied Amazon listing mixes A3144/OH3144/AH3144E names. Confirm the actual
+package pin order before wiring. For the documented AH3144E, use a 5 V sensor
+supply and common ground; its open-collector output is pulled up to 3.3 V,
+not the sensor supply. External 4.7k–10k pull-ups to 3.3 V are preferable for
+the PCB/cabled sensors. A disconnected input reads RELEASED and is not detected
+as a wiring fault. Test each sensor with both magnet poles; it is unipolar.
+
+Reference: https://32840900.s21i.faiusr.com/61/1/ABUIABA9GAAgr4b4wgYot8Dw6Ac.pdf

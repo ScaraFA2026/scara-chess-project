@@ -1,5 +1,9 @@
 #include "tests.h"
 
+#if HALL_COMPONENT_TEST || COMPREHENSIVE_TEST
+#include "hall_test.h"
+#endif
+
 #if AS5048A_COMPONENT_TEST || COMPREHENSIVE_TEST
 #include "as5048a_test.h"
 #endif
@@ -23,6 +27,9 @@
 
 void pcb_tests_init(void)
 {
+#if HALL_COMPONENT_TEST || COMPREHENSIVE_TEST
+    hall_test_init();
+#endif
 #if AS5048A_COMPONENT_TEST || COMPREHENSIVE_TEST
     as5048a_test_init();
 #endif
@@ -45,6 +52,9 @@ void pcb_tests_init(void)
 
 void pcb_tests_run(void)
 {
+#if HALL_COMPONENT_TEST || COMPREHENSIVE_TEST
+    hall_test_run();
+#endif
 #if AS5048A_COMPONENT_TEST || COMPREHENSIVE_TEST
     as5048a_test_run();
 #endif

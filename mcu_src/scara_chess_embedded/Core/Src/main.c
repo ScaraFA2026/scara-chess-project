@@ -734,7 +734,7 @@ static void MX_GPIO_Init(void)
   __HAL_RCC_GPIOB_CLK_ENABLE();
 
   /*Configure GPIO pin Output Level */
-  HAL_GPIO_WritePin(GPIOA, J0_HALL_Pin|STEP_J2_EN_Pin|CS_SCREEN2_Pin|CS_SCREEN3_Pin
+  HAL_GPIO_WritePin(GPIOA, STEP_J2_EN_Pin|CS_SCREEN2_Pin|CS_SCREEN3_Pin
                           |OLED_DC_Pin|STEP_EF_CS_Pin, GPIO_PIN_RESET);
 
   /*Configure GPIO pin Output Level */
@@ -744,15 +744,15 @@ static void MX_GPIO_Init(void)
   HAL_GPIO_WritePin(GPIOC, CS_J0_ENCODER_Pin|CS_J1_ENCODER_Pin|CS_J2_SETUP_Pin|CS_SCREEN1_Pin
                           |OLED_RST_Pin, GPIO_PIN_RESET);
 
-  /*Configure GPIO pins : DIR_J2_Pin J2_HALL_Pin J1_HALL_Pin */
-  GPIO_InitStruct.Pin = DIR_J2_Pin|J2_HALL_Pin|J1_HALL_Pin;
+  /*Configure GPIO pin : DIR_J2_Pin (application configuration) */
+  GPIO_InitStruct.Pin = DIR_J2_Pin;
   GPIO_InitStruct.Mode = GPIO_MODE_INPUT;
   GPIO_InitStruct.Pull = GPIO_NOPULL;
   HAL_GPIO_Init(GPIOC, &GPIO_InitStruct);
 
-  /*Configure GPIO pins : J0_HALL_Pin STEP_J2_EN_Pin CS_SCREEN2_Pin CS_SCREEN3_Pin
+  /*Configure GPIO pins : STEP_J2_EN_Pin CS_SCREEN2_Pin CS_SCREEN3_Pin
                            OLED_DC_Pin STEP_EF_CS_Pin */
-  GPIO_InitStruct.Pin = J0_HALL_Pin|STEP_J2_EN_Pin|CS_SCREEN2_Pin|CS_SCREEN3_Pin
+  GPIO_InitStruct.Pin = STEP_J2_EN_Pin|CS_SCREEN2_Pin|CS_SCREEN3_Pin
                           |OLED_DC_Pin|STEP_EF_CS_Pin;
   GPIO_InitStruct.Mode = GPIO_MODE_OUTPUT_PP;
   GPIO_InitStruct.Pull = GPIO_NOPULL;
@@ -788,6 +788,13 @@ static void MX_GPIO_Init(void)
   HAL_GPIO_Init(GPIOC, &GPIO_InitStruct);
 
   /* USER CODE BEGIN MX_GPIO_Init_2 */
+  /* AH3144E digital outputs are active-low and open collector. */
+  GPIO_InitStruct.Mode = GPIO_MODE_INPUT;
+  GPIO_InitStruct.Pull = GPIO_PULLUP;
+  GPIO_InitStruct.Pin = J0_HALL_Pin;
+  HAL_GPIO_Init(J0_HALL_GPIO_Port, &GPIO_InitStruct);
+  GPIO_InitStruct.Pin = J1_HALL_Pin | J2_HALL_Pin;
+  HAL_GPIO_Init(GPIOC, &GPIO_InitStruct);
 
   /* USER CODE END MX_GPIO_Init_2 */
 }
