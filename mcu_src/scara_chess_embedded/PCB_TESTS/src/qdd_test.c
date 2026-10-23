@@ -2,11 +2,31 @@
 #include "tests.h"
 #include <math.h>
 #include <stdio.h>
+#include <string.h>
 
 extern FDCAN_HandleTypeDef hfdcan1;
 static QddTest test;
 static const float targets[] = {-1.0f, 1.0f, 0.0f};
 static volatile uint8_t expected_id;
+
+static HAL_StatusTypeDef send_position(moteus_motor_t *motor, const moteus_position_cmd_t *command)
+{
+    moteus_can_frame_t frame;
+    int length = moteus_build_position_frame(&frame, motor->id, command,
+                                            &motor->cmd_res, &motor->query_res);
+    /* The existing serializer only implements registers 0x20..0x25.
+     * Prefix the three missing float registers using its encoding helpers. */
+    if (length < 0 || length > 50) return HAL_ERROR;
+    memmove(frame.data + 14, frame.data, length);
+    frame.data[0] = MOTEUS_OP_WRITE_FLOAT(3);
+    frame.data[1] = MOTEUS_REG_WATCHDOG_TIMEOUT;
+    moteus_encode_value(command->watchdog_timeout, 1, MOTEUS_RES_FLOAT, frame.data + 2);
+    moteus_encode_value(command->velocity_limit, 1, MOTEUS_RES_FLOAT, frame.data + 6);
+    moteus_encode_value(command->accel_limit, 1, MOTEUS_RES_FLOAT, frame.data + 10);
+    frame.len = length + 14;
+    motor->response_received = false;
+    return moteus_send_raw(motor, &frame);
+}
 
 static void fail(const char *reason)
 {
@@ -42,7 +62,7 @@ void qdd_test_init(bool blocking)
         motor->timeout_ms = 100;
         moteus_set_auto_recover(motor, false);
         moteus_position_resolution_t format = MOTEUS_POSITION_RESOLUTION_DEFAULT;
-        /* Default driver formatting omits these fields even when values are set. */
+        /* Keep the desired format explicit; send_position supplies missing serialization. */
         format.watchdog_timeout = MOTEUS_RES_FLOAT;
         format.velocity_limit = MOTEUS_RES_FLOAT;
         format.accel_limit = MOTEUS_RES_FLOAT;
@@ -138,17 +158,24 @@ void qdd_test_run(void)
     const bool moving = test.stage == QDD_MOVE;
     test.sent_at = HAL_GetTick();
     expected_id = motor->id;
-    if (test.blocking) {
-        const moteus_result_t *result = moving ?
-            moteus_set_position(motor, &command) : moteus_set_stop(motor);
-        if (result == NULL) fail("blocking command/feedback");
-        else accept_feedback(result);
-    } else {
-        HAL_StatusTypeDef status = moving ?
-            moteus_begin_position(motor, &command) : moteus_begin_stop(motor);
-        if (status != HAL_OK) fail("transmit");
-        else test.pending = true;
+    HAL_StatusTypeDef status = moving ?
+        send_position(motor, &command) : moteus_begin_stop(motor);
+    if (status != HAL_OK) {
+        fail("transmit");
+        return;
     }
+    if (!test.blocking) {
+        test.pending = true;
+        return;
+    }
+    /* Deliberately blocking comparison mode; never selected in the combined test. */
+    while (!moteus_poll(motor)) {
+        if (HAL_GetTick() - test.sent_at >= motor->timeout_ms) {
+            fail("blocking feedback timeout");
+            return;
+        }
+    }
+    accept_feedback(&motor->result);
 }
 
 /* Validate that all requested fields exist. The reused parser initializes

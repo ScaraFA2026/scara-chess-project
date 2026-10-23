@@ -24,7 +24,7 @@ typedef struct {
     uint8_t settled_samples;
     /* True while a command is awaiting its response. */
     bool pending;
-    /* Selects the driver's blocking response API instead of its polling API. */
+    /* Selects a bounded blocking response wait instead of returning to the caller. */
     bool blocking;
     /* Start time of the outstanding CAN transaction. */
     uint32_t sent_at;
