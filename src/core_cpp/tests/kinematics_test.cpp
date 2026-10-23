@@ -55,6 +55,12 @@ int main() {
     Geometry lost_phase=g;lost_phase.joint0_min_rad=1e16;lost_phase.joint0_max_rad=1e16+100;
     CHECK(inverse(lost_phase,{200,150},1,q)==Error::invalid);
     CHECK(std::isnan(q.joint0_rad));
+    // At extreme equivalent turns, adding the tool phase may round away.
+    // The residual must agree with forward's explicit tool-vector endpoint.
+    Geometry lost_tool_phase{2,std::cos(.4),0,std::sin(.4),0,0,0,
+        1e16,1e16+100,-4,4,.001};
+    CHECK(inverse(lost_tool_phase,{-1.7007267796012353,.665538184448227},1,q)==Error::invalid);
+    CHECK(std::isnan(q.joint0_rad)&&std::isnan(q.joint1_rad));
     // Deterministic property sampling changes dimensions, frame, tool, angles,
     // branch and overall length scale without introducing hardware defaults.
     uint32_t seed=0x21c4d02a;

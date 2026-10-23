@@ -83,9 +83,12 @@ Error inverse(const Geometry &g, Point point, int elbow_sign, Angles &q) {
     // Check the resulting endpoint in scaled robot coordinates before claiming
     // success; no arbitrary physical limit is imposed on configured geometry.
     const double a = candidate.joint0_rad;
-    const double b = a + candidate.joint1_rad + phase;
-    const double dx = l0*std::cos(a) + l1*std::cos(b) - x/scale;
-    const double dy = l0*std::sin(a) + l1*std::sin(b) - y/scale;
+    const double b = a + candidate.joint1_rad;
+    // Match forward's explicit tool vector: adding phase to a huge angle can
+    // lose it and make an algebraically equivalent residual falsely pass.
+    const double tx = (g.link1_mm + g.tool_x_mm)/scale, ty = g.tool_y_mm/scale;
+    const double dx = l0*std::cos(a) + tx*std::cos(b) - ty*std::sin(b) - x/scale;
+    const double dy = l0*std::sin(a) + tx*std::sin(b) + ty*std::cos(b) - y/scale;
     const double residual = std::hypot(dx,dy);
     if (!std::isfinite(residual) || residual > 1e-10) return Error::invalid;
     q = candidate;
