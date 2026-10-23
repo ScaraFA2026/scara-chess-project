@@ -142,6 +142,11 @@ static void test_joint(void)
     assert(qdd_configure(j,&bad)==MOTION_NOT_CONFIGURED);
     bad=c; bad.direction=0; assert(qdd_configure(j,&bad)==MOTION_NOT_CONFIGURED);
     bad=c; bad.watchdog_s=.01f; assert(qdd_configure(j,&bad)==MOTION_NOT_CONFIGURED);
+    /* A finite wire value may still be too coarse for the receiver's float
+     * countdown. 4096 seconds never decrements at the reviewed 15-30 kHz. */
+    bad=c; bad.watchdog_s=4096.0f; assert(qdd_configure(j,&bad)==MOTION_NOT_CONFIGURED);
+    bad=c; bad.watchdog_s=nextafterf(1024.0f,INFINITY);
+    assert(qdd_configure(j,&bad)==MOTION_NOT_CONFIGURED);
     bad=c; bad.settle_samples=2; assert(qdd_configure(j,&bad)==MOTION_NOT_CONFIGURED);
     assert(qdd_configure(j,&c)==MOTION_OK);
     assert(qdd_start(j,0,20)==MOTION_UNHOMED);

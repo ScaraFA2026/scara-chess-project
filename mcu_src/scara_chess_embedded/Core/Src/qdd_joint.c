@@ -18,6 +18,12 @@ qdd_config_t qdd_config_unset(void)
     return c;
 }
 static bool positive(float x) { return isfinite(x) && x > 0.0f; }
+static bool watchdog_valid(float seconds)
+{
+    /* moteus decrements a binary32 timeout at up to 30 kHz. Require numeric
+     * progress at that rate; this does not choose a physical stopping time. */
+    return positive(seconds) && (float)(seconds - 1.0f / 30000.0f) < seconds;
+}
 static bool finite_float(double value, float *out)
 {
     if (!isfinite(value) || fabs(value) > FLT_MAX) return false;
@@ -50,7 +56,7 @@ static bool config_valid(const qdd_config_t *c)
         isfinite(c->min_rad) && isfinite(c->max_rad) && c->min_rad < c->max_rad &&
         positive(c->max_velocity_rad_s) && positive(c->max_accel_rad_s2) &&
         positive(c->max_torque_nm) && positive(c->position_tolerance_rad) &&
-        positive(c->velocity_tolerance_rad_s) && positive(c->watchdog_s) &&
+        positive(c->velocity_tolerance_rad_s) && watchdog_valid(c->watchdog_s) &&
         positive(c->feedback_agreement_rad) && c->feedback_agreement_rad >= c->position_tolerance_rad &&
         c->command_period_ms > 0 && c->command_period_ms <= 20 &&
         c->position_tolerance_rad <= 0.000872664626f &&
