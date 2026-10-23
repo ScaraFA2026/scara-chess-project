@@ -11,6 +11,11 @@ static bool allocated;
 static bool level_valid(GPIO_PinState s) { return s == GPIO_PIN_SET || s == GPIO_PIN_RESET; }
 static GPIO_PinState opposite(GPIO_PinState s) { return s == GPIO_PIN_SET ? GPIO_PIN_RESET : GPIO_PIN_SET; }
 static bool interval_valid(uint32_t v) { return v > 0 && v <= INT32_MAX; }
+static void invalidate_position(EndEffector_t *ef) {
+    ef->position_valid = false;
+    ef->position_steps = ef->pending_steps = 0;
+    ef->absolute_height = ef->pending_height = NAN;
+}
 static void output_pin(GPIO_TypeDef *port, uint16_t pin, GPIO_PinState level) {
     GPIO_InitTypeDef gpio = {0};
     HAL_GPIO_WritePin(port, pin, level);
@@ -47,7 +52,7 @@ EndEffector_t *end_effector_init(SPI_HandleTypeDef *spi, TIM_HandleTypeDef *tim,
     if (!spi || !tim || tim->Instance != TIM1 || channel != TIM_CHANNEL_1 || allocated) return NULL;
     memset(&instance, 0, sizeof(instance));
     instance.spi_bus = spi; instance.htim = tim; instance.step_ch = channel;
-    instance.absolute_height = NAN; instance.pending_height = NAN;
+    invalidate_position(&instance);
     instance.result = MOTION_NOT_CONFIGURED;
     allocated = true;
     /* Allocation only. Other diagnostics may run with no Z driver attached. */
@@ -56,8 +61,8 @@ EndEffector_t *end_effector_init(SPI_HandleTypeDef *spi, TIM_HandleTypeDef *tim,
 motion_result_t end_effector_configure(EndEffector_t *ef, const ef_config_t *c) {
     if (!ef || !c) return MOTION_INVALID;
     if (ef->phase != EF_IDLE || ef->enabled) return MOTION_BUSY;
-    ef->configured = ef->driver_ready = ef->position_valid = false;
-    ef->absolute_height = NAN; ef->result = MOTION_NOT_CONFIGURED;
+    ef->configured = ef->driver_ready = false;
+    invalidate_position(ef); ef->result = MOTION_NOT_CONFIGURED;
     if (!c->valid || !c->tmc_valid || !c->stop_hold_confirmed) return MOTION_NOT_CONFIGURED;
     if (!isfinite(c->steps_per_mm) || c->steps_per_mm <= 0 || !isfinite(c->min_mm) ||
         !isfinite(c->max_mm) || c->max_mm <= c->min_mm || !pulse_rate_valid(c, c->pulse_hz) ||
@@ -80,14 +85,14 @@ motion_result_t end_effector_configure(EndEffector_t *ef, const ef_config_t *c) 
         uint32_t steps;
         if (!isfinite(c->home_mm) || c->home_mm < c->min_mm || c->home_mm > c->max_mm ||
             !isfinite(c->home_search_mm) || c->home_search_mm <= 0 || c->home_search_mm > c->max_mm - c->min_mm ||
-            !home_steps(c, &steps) ||
+            !home_steps(c, &steps) || !ef_position_config_valid(c) ||
             (c->home_direction != -1 && c->home_direction != 1) || !level_valid(c->hall_active_level) ||
             !pulse_rate_valid(c, c->home_pulse_hz) || !interval_valid(c->home_timeout_ms) ||
             !interval_valid(c->hall_debounce_ms) || c->hall_debounce_ms >= c->home_timeout_ms)
             return MOTION_INVALID;
     }
     ef->config = *c; ef->configured = true; ef->driver_ready = false;
-    ef->position_valid = false; ef->absolute_height = NAN; ef->result = MOTION_UNHOMED;
+    invalidate_position(ef); ef->result = MOTION_UNHOMED;
     output_pin(STEP_J2_EN_GPIO_Port, STEP_J2_EN_Pin, opposite(c->enable_active_level));
     output_pin(DIR_J2_GPIO_Port, DIR_J2_Pin, c->positive_dir_level);
     return MOTION_OK;
@@ -103,7 +108,7 @@ motion_result_t end_effector_prepare_driver(EndEffector_t *ef) {
     if (!ef || !ef->configured) return MOTION_NOT_CONFIGURED;
     if (ef->phase != EF_IDLE || ef->enabled) return MOTION_BUSY;
     /* Any failed repeat attempt must invalidate the previous register proof. */
-    ef->driver_ready = ef->position_valid = false; ef->absolute_height = NAN;
+    ef->driver_ready = false; invalidate_position(ef);
     ef->result = MOTION_NOT_CONFIGURED;
     motion_result_t p = end_effector_probe(ef);
     if (p != MOTION_OK) return ef->result = p;
@@ -129,22 +134,17 @@ motion_result_t end_effector_prepare_driver(EndEffector_t *ef) {
     ef->result = MOTION_UNHOMED;
     return MOTION_OK;
 }
-motion_result_t end_effector_preflight(const EndEffector_t *ef, float mm) {
+static motion_result_t plan_move(const EndEffector_t *ef, float mm, ef_z_plan_t *plan) {
     if (!ef || !isfinite(mm)) return MOTION_INVALID;
     if (!ef->configured || !ef->driver_ready) return MOTION_NOT_CONFIGURED;
     if (ef->phase != EF_IDLE) return MOTION_BUSY;
-    if (!ef->position_valid || !isfinite(ef->absolute_height)) return MOTION_UNHOMED;
+    if (!ef->position_valid || !isfinite(ef_height_from_steps(&ef->config, ef->position_steps))) return MOTION_UNHOMED;
     if (ef->result != MOTION_OK) return ef->result;
-    if (mm < ef->config.min_mm || mm > ef->config.max_mm) return MOTION_INVALID;
-    uint32_t pulses;
-    if (!ef_distance_to_steps(mm - ef->absolute_height, ef->config.steps_per_mm, &pulses)) return MOTION_INVALID;
-    float achieved = ef->absolute_height + copysignf((float)pulses / ef->config.steps_per_mm, mm - ef->absolute_height);
-    if (!isfinite(achieved) || (pulses && achieved == ef->absolute_height) ||
-        achieved < ef->config.min_mm || achieved > ef->config.max_mm) return MOTION_INVALID;
-    const uint32_t period = ef->config.timer_tick_hz / ef->config.pulse_hz;
-    double duration_ms = (double)pulses * period * 1000.0 / ef->config.timer_tick_hz;
-    if (duration_ms + 2.0 >= ef->config.move_timeout_ms) return MOTION_INVALID;
-    return MOTION_OK;
+    return ef_plan_z(&ef->config, ef->position_steps, mm, plan);
+}
+motion_result_t end_effector_preflight(const EndEffector_t *ef, float mm) {
+    ef_z_plan_t plan;
+    return plan_move(ef, mm, &plan);
 }
 static motion_result_t driver_health(EndEffector_t *ef, uint32_t now) {
     uint32_t gstat, ioin;
@@ -172,14 +172,14 @@ static motion_result_t queue_burst(EndEffector_t *ef, uint32_t pulses, bool posi
     return MOTION_OK;
 }
 motion_result_t end_effector_start_z(EndEffector_t *ef, float mm, uint32_t now) {
-    motion_result_t r = end_effector_preflight(ef, mm);
+    ef_z_plan_t plan;
+    motion_result_t r = plan_move(ef, mm, &plan);
     if (r != MOTION_OK) return r;
-    uint32_t pulses;
-    if (!ef_distance_to_steps(mm - ef->absolute_height, ef->config.steps_per_mm, &pulses)) return MOTION_INVALID;
     /* Rounded zero is a no-op. Never load RCR with zero minus one. */
-    if (!pulses) return MOTION_OK;
-    ef->pending_height = ef->absolute_height + copysignf((float)pulses / ef->config.steps_per_mm, mm - ef->absolute_height);
-    return queue_burst(ef, pulses, mm > ef->absolute_height, now, false);
+    if (!plan.pulses) return MOTION_OK;
+    ef->pending_steps = plan.target_steps;
+    ef->pending_height = (float)plan.achieved_mm;
+    return queue_burst(ef, plan.pulses, plan.positive, now, false);
 }
 motion_result_t end_effector_home(EndEffector_t *ef, uint32_t now) {
     if (!ef || !ef->configured || !ef->driver_ready || !ef->config.homing_valid) return MOTION_NOT_CONFIGURED;
@@ -190,7 +190,7 @@ motion_result_t end_effector_home(EndEffector_t *ef, uint32_t now) {
         return end_effector_stop(ef, MOTION_DEVICE_FAULT);
     uint32_t pulses;
     if (!home_steps(&ef->config, &pulses)) return MOTION_INVALID;
-    ef->position_valid = false; ef->absolute_height = NAN;
+    invalidate_position(ef);
     return queue_burst(ef, pulses, ef->config.home_direction > 0, now, true);
 }
 static bool start_timer(EndEffector_t *ef, uint32_t hz) {
@@ -213,7 +213,7 @@ motion_result_t end_effector_stop(EndEffector_t *ef, motion_result_t reason) {
     ef->htim->Instance->CR1 &= ~TIM_CR1_CEN;
     ef->htim->Instance->BDTR &= ~TIM_BDTR_MOE;
     (void)HAL_TIM_PWM_Stop(ef->htim, ef->step_ch);
-    ef->phase = EF_IDLE; ef->position_valid = false; ef->absolute_height = NAN;
+    ef->phase = EF_IDLE; invalidate_position(ef);
     ef->result = (reason == MOTION_OK || reason == MOTION_BUSY) ? MOTION_UNHOMED : reason;
     /* Deliberately retain enable and magnet. A load may fall if either is removed. */
     return ef->result;
@@ -232,7 +232,8 @@ motion_result_t end_effector_tick(EndEffector_t *ef, uint32_t now) {
         if (ef->phase == EF_HOME_DEBOUNCE) {
             if (!active) return end_effector_stop(ef, MOTION_DEVICE_FAULT);
             if ((uint32_t)(now - ef->hall_since_ms) >= ef->config.hall_debounce_ms) {
-                ef->absolute_height = ef->config.home_mm; ef->position_valid = true;
+                ef->position_steps = ef->pending_steps = 0;
+                ef->absolute_height = ef->pending_height = ef->config.home_mm; ef->position_valid = true;
                 ef->phase = EF_IDLE; ef->result = MOTION_OK;
             }
         } else if (active) {
@@ -253,6 +254,7 @@ motion_result_t end_effector_tick(EndEffector_t *ef, uint32_t now) {
         if (!(ef->htim->Instance->SR & TIM_FLAG_UPDATE)) return end_effector_stop(ef, MOTION_DEVICE_FAULT);
         (void)HAL_TIM_PWM_Stop(ef->htim, ef->step_ch);
         if (home) return end_effector_stop(ef, MOTION_TIMEOUT);
+        ef->position_steps = ef->pending_steps;
         ef->absolute_height = ef->pending_height; ef->phase = EF_IDLE; ef->result = MOTION_OK;
     }
     return ef->result;
@@ -274,7 +276,7 @@ motion_result_t end_effector_recover(EndEffector_t *ef) {
     motion_result_t health = driver_health(ef, HAL_GetTick());
     if (health != MOTION_OK) return end_effector_stop(ef, health);
     ef->last_driver_check_ms = HAL_GetTick();
-    ef->position_valid = false; ef->absolute_height = NAN; ef->result = MOTION_UNHOMED;
+    invalidate_position(ef); ef->result = MOTION_UNHOMED;
     return MOTION_OK;
 }
 motion_result_t end_effector_configure_magnet(EndEffector_t *ef, bool confirmed, GPIO_PinState active) {

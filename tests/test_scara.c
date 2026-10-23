@@ -52,14 +52,9 @@ motion_result_t end_effector_preflight(const EndEffector_t *e, float z) {
         return MOTION_NOT_CONFIGURED;
     if (!e->position_valid)
         return MOTION_UNHOMED;
-    if (!isfinite(z) || z < e->config.min_mm || z > e->config.max_mm)
-        return MOTION_INVALID;
-    uint32_t p;
-    if (!ef_distance_to_steps(z - e->absolute_height, e->config.steps_per_mm, &p))
-        return MOTION_INVALID;
-    double duration = (double)p * (e->config.timer_tick_hz / e->config.pulse_hz) * 1000 /
-                      e->config.timer_tick_hz;
-    return duration + 2 >= e->config.move_timeout_ms ? MOTION_INVALID : MOTION_OK;
+    steps_calls++;
+    ef_z_plan_t plan;
+    return ef_plan_z(&e->config,e->position_steps,z,&plan);
 }
 motion_result_t end_effector_start_z(EndEffector_t*e,float z,uint32_t ms){(void)e;(void)z;(void)ms;z_starts++;return MOTION_OK;}
 motion_result_t end_effector_stop(EndEffector_t*e,motion_result_t r){z_stops++;e->position_valid=false;e->result=r;return r;}
@@ -80,9 +75,9 @@ static void fixture(Scara_t*s){
     memset(feedback_updates,0,sizeof(feedback_updates));sample_delay_ms=0;allocations=0;
     s->selected=COMPONENT_ARM;s->config.sequence=(sequence_config_t){true,50,1,1,1000000};
     s->ef=&effector;effector.configured=effector.driver_ready=effector.position_valid=effector.enabled=true;
-    effector.magnet_configured=true;effector.absolute_height=50;effector.result=MOTION_OK;
+    effector.magnet_configured=true;effector.absolute_height=50;effector.position_steps=50000;effector.result=MOTION_OK;
     effector.last_driver_check_ms=now;
-    effector.config=(ef_config_t){.valid=true,.steps_per_mm=1000,.min_mm=0,.max_mm=100,.timer_tick_hz=1000000,.pulse_hz=1000,.move_timeout_ms=200000};
+    effector.config=(ef_config_t){.valid=true,.homing_valid=true,.home_mm=0,.steps_per_mm=1000,.min_mm=0,.max_mm=100,.timer_tick_hz=1000000,.pulse_hz=1000,.move_timeout_ms=200000};
     for(unsigned i=0;i<2;i++){
         s->joint[i]=&joints[i];joints[i].motor=&motors[i];joints[i].configured=true;joints[i].output_valid=true;
         joints[i].seen_feedback=true;joints[i].last_feedback_ms=now;joints[i].output_ms=now;
@@ -115,7 +110,7 @@ int main(void){
     assert(s.fault==MOTION_COMM&&!effector.position_valid&&effector.magnet_on&&magnet_calls==0);
     fixture(&s);start_result[0]=MOTION_COMM;joints[1].holding=true;
     assert(scara_move_xy(&s,.1f,.2f,now)==MOTION_COMM&&starts[1]==0&&stops[1]==1&&s.fault==MOTION_COMM);
-    fixture(&s);effector.absolute_height=49.999f;
+    fixture(&s);effector.absolute_height=50;effector.position_steps=49999;
     assert(scara_move_xy(&s,.1f,.2f,now)==MOTION_UNHOMED&&starts[0]==0);
     fixture(&s);effector.position_valid=false;
     assert(scara_move_xy(&s,.1f,.2f,now)==MOTION_UNHOMED&&starts[0]==0);
@@ -123,7 +118,14 @@ int main(void){
     assert(scara_move_xy(&s,.1f,.2f,now)==MOTION_UNHOMED&&starts[0]==0);
     fixture(&s);effector.driver_ready=false;
     assert(scara_move_xy(&s,.1f,.2f,now)==MOTION_UNHOMED&&starts[0]==0);
-    fixture(&s);effector.absolute_height=INFINITY;
+    fixture(&s);effector.absolute_height=INFINITY;effector.position_steps=INT64_MAX;
+    assert(scara_move_xy(&s,.1f,.2f,now)==MOTION_UNHOMED&&starts[0]==0);
+    fixture(&s);effector.absolute_height=-INFINITY;
+    assert(scara_move_xy(&s,.1f,.2f,now)==MOTION_OK&&starts[0]==1&&starts[1]==1);
+    /* 1/3 rounds upward in telemetry. Canonical one-step position has not
+     * reached that rounded float clearance and must not authorize XY. */
+    fixture(&s);effector.config.steps_per_mm=3;effector.position_steps=1;
+    effector.absolute_height=1.0f/3;s.config.sequence.clearance_mm=1.0f/3;
     assert(scara_move_xy(&s,.1f,.2f,now)==MOTION_UNHOMED&&starts[0]==0);
     fixture(&s);s.selected&=~COMPONENT_ENCODER1;
     assert(scara_move_xy(&s,.1f,.2f,now)==MOTION_NOT_CONFIGURED&&starts[0]==0);
@@ -131,13 +133,16 @@ int main(void){
     assert(scara_move_xy(&s,.1f,.2f,now)==MOTION_STALE&&starts[0]==0);
 
     const float targets[6]={0,0,0,.1f,.2f,0};
+    fixture(&s);effector.config.steps_per_mm=3;effector.position_steps=1;
+    effector.absolute_height=1.0f/3;s.sequence.config.clearance_mm=1.0f/3;
+    assert(sequence_start(&s.sequence,targets,now)==MOTION_INVALID&&z_starts==0&&starts[0]==0);
     fixture(&s);s.sequence.config.clearance_mm=100;
     /* All current->target pulses fit; future 100->0 needs 100000 and must be rejected before first Z command. */
-    assert(sequence_start(&s.sequence,targets,now)==MOTION_INVALID&&z_starts==0&&starts[0]==0&&steps_calls>=5);
-    fixture(&s);s.sequence.config.clearance_mm=100;effector.config.steps_per_mm=1;
+    assert(sequence_start(&s.sequence,targets,now)==MOTION_INVALID&&z_starts==0&&starts[0]==0&&steps_calls==3);
+    fixture(&s);s.sequence.config.clearance_mm=100;effector.config.steps_per_mm=1;effector.position_steps=50;
     effector.config.pulse_hz=1;effector.config.move_timeout_ms=75000;
     assert(sequence_start(&s.sequence,targets,now)==MOTION_INVALID&&z_starts==0);
-    fixture(&s);s.sequence.config.clearance_mm=50.4f;effector.config.steps_per_mm=1;
+    fixture(&s);s.sequence.config.clearance_mm=50.4f;effector.config.steps_per_mm=1;effector.position_steps=50;
     assert(sequence_start(&s.sequence,targets,now)==MOTION_INVALID&&z_starts==0);
     fixture(&s);assert(sequence_start(&s.sequence,targets,now)==MOTION_OK&&z_starts==1&&starts[0]==0);
 
