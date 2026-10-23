@@ -691,4 +691,59 @@ static void test_stop_hold_validation(void)
     receive(j,184,MOTEUS_MODE_STOPPED,0,0);
     assert(!j->holding&&qdd_recover(j,184)==MOTION_OK);qdd_joint_destroy(j);
 }
-int main(void) { test_protocol(); test_joint(); test_rx_order_stop_and_conversion(); test_commanded_torque_limit(); test_endpoint_wire_roundtrip(); test_feedback_precision(); test_batched_limit_observation(); test_batched_modes_and_recovery(); test_distinct_output_sample_settling(); test_passive_validation(); test_startup_and_settling_validation(); test_active_fault_validation(); test_idle_hold_drift_validation(); test_idle_hold_freshness_boundary(); test_stop_hold_validation(); puts("QDD/protocol tests passed"); return 0; }
+/* Protocol batch contract, without assuming autonomous controller recovery:
+ * a complete mode departure can arrive before tick consumes any response. */
+static void test_mode_history_before_first_tick(void)
+{
+    FDCAN_HandleTypeDef bus={0};QDDJoint_t *j=active(&bus,QDD_STOP_COAST,.25f);
+    unsigned sent=transmissions;uint32_t consumed=j->consumed_rx;
+    publish(j,101,MOTEUS_MODE_POSITION,0,0);
+    publish(j,101,MOTEUS_MODE_STOPPED,0,0);
+    publish(j,101,MOTEUS_MODE_POSITION,0,0);
+    assert(transmissions==sent&&j->consumed_rx==consumed);
+    readonly_check(j,101,MOTION_DEVICE_FAULT,MOTION_DEVICE_FAULT);
+    qdd_tick(j,101);assert(j->fault==MOTION_DEVICE_FAULT&&!j->is_busy);
+    stopped_cleanup(j,102);
+}
+static void test_passive_exact_motor_bounds(void)
+{
+    FDCAN_HandleTypeDef bus={0};
+    for(int direction=-1;direction<=1;direction+=2)for(int endpoint=-1;endpoint<=1;endpoint+=2) {
+        QDDJoint_t *j=qdd_joint_init(&bus,1,NULL,0,NULL,0,0);
+        qdd_config_t c=configuration();c.motor_zero_rev=0;c.motor_rev_per_joint_rev=9;c.direction=(int8_t)direction;
+        assert(qdd_configure(j,&c)==MOTION_OK);
+        receive(j,100,MOTEUS_MODE_STOPPED,0,0);qdd_set_reference_valid(j,true);
+        float wire=(float)((double)direction*endpoint*9/6.283185307179586);
+        double actual=(double)wire*6.283185307179586/9*direction;
+        assert(actual*endpoint>1&&(float)actual==endpoint);
+        publish_wire(j,101,MOTEUS_MODE_STOPPED,wire,0);qdd_set_output_feedback(j,(float)endpoint,101,true);
+        assert(j->observed_fault==MOTION_OK); /* Passive RX does not apply active bounds. */
+        readonly_check(j,101,MOTION_OK,MOTION_INVALID);
+        unsigned sent=transmissions;
+        assert(qdd_start(j,0,101)==MOTION_INVALID&&transmissions==sent);
+        qdd_joint_destroy(j);
+    }
+}
+static void test_idle_hold_exact_motor_drift(void)
+{
+    FDCAN_HandleTypeDef bus={0};QDDJoint_t *j=qdd_joint_init(&bus,1,NULL,0,NULL,0,0);
+    qdd_config_t c=configuration();c.motor_zero_rev=0;c.motor_rev_per_joint_rev=3;c.direction=1;
+    c.min_rad=-.5f;c.max_rad=.5f;c.position_tolerance_rad=5e-9f;
+    assert(qdd_configure(j,&c)==MOTION_OK);
+    receive(j,200,MOTEUS_MODE_STOPPED,0,0);qdd_set_reference_valid(j,true);
+    assert(qdd_start(j,.25f,200)==MOTION_OK);float command=written(MOTEUS_REG_POSITION);
+    for(unsigned now=210;now<=240;now+=10) {
+        publish_wire(j,now,MOTEUS_MODE_POSITION,command,0);
+        qdd_set_output_feedback(j,.25f,now,true);qdd_tick(j,now);
+    }
+    assert(!j->is_busy&&j->holding&&j->calibrated);
+    float offset=nextafterf(command,INFINITY);
+    double actual=(double)offset*6.283185307179586/3;
+    assert((float)actual==.25f&&fabs(actual-.25)>c.position_tolerance_rad);
+    publish_wire(j,241,MOTEUS_MODE_POSITION,offset,0);qdd_set_output_feedback(j,.25f,241,true);
+    assert(j->observed_fault==MOTION_OK);
+    readonly_check(j,241,MOTION_DEVICE_FAULT,MOTION_DEVICE_FAULT);
+    qdd_tick(j,241);assert(j->fault==MOTION_DEVICE_FAULT);
+    stopped_cleanup(j,242);
+}
+int main(void) { test_protocol(); test_joint(); test_rx_order_stop_and_conversion(); test_commanded_torque_limit(); test_endpoint_wire_roundtrip(); test_feedback_precision(); test_batched_limit_observation(); test_batched_modes_and_recovery(); test_distinct_output_sample_settling(); test_passive_validation(); test_startup_and_settling_validation(); test_active_fault_validation(); test_idle_hold_drift_validation(); test_idle_hold_freshness_boundary(); test_stop_hold_validation(); test_mode_history_before_first_tick(); test_passive_exact_motor_bounds(); test_idle_hold_exact_motor_drift(); puts("QDD/protocol tests passed"); return 0; }
