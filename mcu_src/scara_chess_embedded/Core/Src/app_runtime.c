@@ -144,9 +144,9 @@ static motion_result_t select_components(uint32_t mask) {
         return MOTION_BUSY;
     if ((arm.ef && (arm.ef->enabled || arm.ef->magnet_on)) ||
         (arm.joint[0] &&
-         (arm.joint[0]->holding || arm.joint[0]->is_busy || arm.joint[0]->stop_pending)) ||
+         (arm.joint[0]->holding || arm.joint[0]->is_busy || arm.joint[0]->stop_pending || arm.joint[0]->stop_required)) ||
         (arm.joint[1] &&
-         (arm.joint[1]->holding || arm.joint[1]->is_busy || arm.joint[1]->stop_pending)))
+         (arm.joint[1]->holding || arm.joint[1]->is_busy || arm.joint[1]->stop_pending || arm.joint[1]->stop_required)))
         return MOTION_BUSY;
     selected = mask | COMPONENT_HOST;
     arm.selected = selected;
@@ -230,7 +230,7 @@ static motion_result_t dispatch_action(void *user, const hp_command_t *c, hp_rep
             stop_mask = 0;
         for (unsigned i = 0; i < 2; ++i)
             if (arm.joint[i] &&
-                (arm.joint[i]->holding || arm.joint[i]->is_busy || arm.joint[i]->stop_pending))
+                (arm.joint[i]->holding || arm.joint[i]->is_busy || arm.joint[i]->stop_pending || arm.joint[i]->stop_required))
                 stop_mask |= 1U << i;
         armed = false;
         if (!stopping) {
@@ -246,9 +246,9 @@ static motion_result_t dispatch_action(void *user, const hp_command_t *c, hp_rep
     if (c->opcode == HP_PREPARE_Z) {
         if (armed || host.active_id || (arm.ef && (arm.ef->enabled || arm.ef->magnet_on)) ||
             (arm.joint[0] &&
-             (arm.joint[0]->holding || arm.joint[0]->is_busy || arm.joint[0]->stop_pending)) ||
+             (arm.joint[0]->holding || arm.joint[0]->is_busy || arm.joint[0]->stop_pending || arm.joint[0]->stop_required)) ||
             (arm.joint[1] &&
-             (arm.joint[1]->holding || arm.joint[1]->is_busy || arm.joint[1]->stop_pending)))
+             (arm.joint[1]->holding || arm.joint[1]->is_busy || arm.joint[1]->stop_pending || arm.joint[1]->stop_required)))
             return MOTION_BUSY;
         if (!selected_all(COMPONENT_Z))
             return MOTION_NOT_CONFIGURED;
@@ -552,24 +552,7 @@ static void supervise(uint32_t now) {
         for (unsigned i = 0; i < 2; ++i)
             if (stop_mask & (1U << i)) {
                 QDDJoint_t *j = arm.joint[i];
-                unsigned expected = j->config.stop_policy == QDD_STOP_COAST ? MOTEUS_MODE_STOPPED
-                                    : j->config.stop_policy == QDD_STOP_BRAKE
-                                        ? MOTEUS_MODE_BRAKE
-                                        : MOTEUS_MODE_POSITION;
-                if (!j->stop_acknowledged || !j->motor ||
-                    qdd_feedback_age(j, now) >= j->config.feedback_timeout_ms || !j->output_valid ||
-                    now - j->output_ms >= j->config.feedback_timeout_ms ||
-                    !isfinite(j->output_velocity_rad_s) ||
-                    fabsf(j->output_velocity_rad_s) > j->config.velocity_tolerance_rad_s ||
-                    (j->motor && (j->motor->last_error != MOTEUS_OK ||
-                                  (j->motor->result.valid_fields & MOTEUS_FEEDBACK_REQUIRED) !=
-                                      MOTEUS_FEEDBACK_REQUIRED ||
-                                  qdd_controller_faulted(j->motor->result.mode, j->motor->result.fault) ||
-                                  j->motor->result.mode != expected ||
-                                  !isfinite(j->motor->result.velocity) ||
-                                  fabs((double)j->motor->result.velocity) * 6.28318530718 /
-                                          j->config.motor_rev_per_joint_rev >
-                                      j->config.velocity_tolerance_rad_s)))
+                if (!qdd_stop_confirmed(j, now))
                     r = MOTION_BUSY;
             }
         if (now - stop_started >= 2000U && r == MOTION_BUSY)

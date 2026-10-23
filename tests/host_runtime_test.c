@@ -17,6 +17,7 @@ static QDDJoint_t joints[2]; static EndEffector_t effector;
 static moteus_motor_t motors[2];
 static motion_result_t active_validation_result[2],ef_validation_result;
 static bool rx_pending;
+static bool stop_confirmation[2];
 static uint8_t rx_packet[64];
 static uint32_t bus_off, service_delay_ms;
 static HAL_StatusTypeDef bus_status_result;
@@ -52,7 +53,7 @@ void scara_init(Scara_t*s,const board_config_t*c){memset(s,0,sizeof(*s));s->conf
 void scara_tick(Scara_t*s,uint32_t now){(void)s;(void)now;fake_now+=service_delay_ms;}
 void scara_stop(Scara_t*s,motion_result_t reason){
     ++stop_calls;s->fault=reason;
-    for(unsigned i=0;i<2;++i)if(s->joint[i]&&(s->joint[i]->holding||s->joint[i]->is_busy)){
+    for(unsigned i=0;i<2;++i)if(s->joint[i]&&(s->joint[i]->holding||s->joint[i]->is_busy||s->joint[i]->stop_required)){
         s->joint[i]->is_busy=false;s->joint[i]->holding=false;s->joint[i]->stop_pending=true;
     }
     if(s->ef)s->ef->result=reason;
@@ -62,6 +63,7 @@ motion_result_t scara_reference(Scara_t*s,unsigned i,uint32_t n){(void)n;return 
 motion_result_t scara_move_xy(Scara_t*s,float a,float b,uint32_t n){(void)s;(void)a;(void)b;(void)n;++actuator_calls;return MOTION_OK;}
 motion_result_t scara_status(Scara_t*s,uint32_t n){(void)n;return s->fault;}
 bool scara_clearance(Scara_t*s,float h){return s->ef&&s->ef->position_valid&&s->ef->absolute_height>=h;}
+bool qdd_stop_confirmed(const QDDJoint_t*j,uint32_t n){(void)n;return stop_confirmation[j-joints];}
 motion_result_t qdd_validate_active(const QDDJoint_t*j,uint32_t n){
     (void)n;assert(j==&joints[0]||j==&joints[1]);return active_validation_result[j-joints];
 }
@@ -87,7 +89,7 @@ static hp_reply_t issue(hp_opcode_t op,uint32_t id,uint32_t arg) {
 }
 static void fixture(void) {
     memset(&arm,0,sizeof(arm));memset(joints,0,sizeof(joints));memset(&effector,0,sizeof(effector));
-    memset(motors,0,sizeof(motors));
+    memset(motors,0,sizeof(motors));memset(stop_confirmation,0,sizeof stop_confirmation);
     memset(active_validation_result,0,sizeof(active_validation_result));ef_validation_result=MOTION_OK;
     memset(&displays,0,sizeof(displays));memset((void*)&app_diagnostics,0,sizeof(app_diagnostics));
     armed=false;ready=false;stage=selected=active_axis=stop_mask=stop_started=0;active_op=0;
@@ -150,23 +152,10 @@ int main(void) {
     r=issue(HP_STOP,5,0);assert(r.phase==HP_COMPLETE&&r.result==MOTION_DEVICE_FAULT&&stop_calls==1);
     supervise(fake_now);assert(host.active_id==6); // no acknowledgement yet
     r=issue(HP_MOVE_JOINT,3,0);assert(r.phase==HP_COMPLETE&&r.result==MOTION_DEVICE_FAULT&&actuator_calls==1);
-    joints[0].stop_acknowledged=true;joints[0].output_velocity_rad_s=0;
-    /* Isolate validity from age: every other STOP prerequisite is satisfied. */
-    joints[0].output_ms=fake_now;
-    joints[0].output_valid=false;supervise(fake_now);assert(host.active_id==6);
-    /* Isolate age with a valid sample at the exact freshness deadline. */
-    joints[0].output_valid=true;
-    joints[0].output_ms=fake_now-joints[0].config.feedback_timeout_ms;
-    supervise(fake_now);assert(host.active_id==6); // stale sample
-    joints[0].output_ms=fake_now;motors[0].result.fault=1;supervise(fake_now);assert(host.active_id==6);
-    motors[0].result.fault=0;motors[0].result.mode=MOTEUS_MODE_POSITION;supervise(fake_now);assert(host.active_id==6);
-    motors[0].result.mode=MOTEUS_MODE_STOPPED;motors[0].result.velocity=NAN;supervise(fake_now);assert(host.active_id==6);
-    motors[0].result.velocity=1;supervise(fake_now);assert(host.active_id==6);
-    motors[0].result.velocity=0;
-    motors[0].last_error=MOTEUS_ERR_INVALID_FRAME;supervise(fake_now);assert(host.active_id==6);
-    motors[0].last_error=MOTEUS_OK;motors[0].result.valid_fields=0;
+    /* Full measured proof predicates are exercised with real QDD code in
+     * test_qdd.c; this mock checks that runtime waits for that shared result. */
     supervise(fake_now);assert(host.active_id==6);
-    motors[0].result.valid_fields=MOTEUS_FEEDBACK_REQUIRED;
+    stop_confirmation[0]=true;
     supervise(fake_now);assert(!host.active_id);
     r=issue(HP_STOP,6,0);assert(r.phase==HP_COMPLETE&&r.result==MOTION_OK&&stop_calls==1);
     r=issue(HP_MOVE_JOINT,4,1);assert(r.result==MOTION_BUSY&&actuator_calls==1);
@@ -182,6 +171,21 @@ int main(void) {
     r=issue(HP_STOP,3,0);assert(r.phase==HP_ACCEPTED&&stop_calls==1&&stop_started==original_stop_started);
     ++fake_now;supervise(fake_now);assert(!host.active_id);
     r=issue(HP_STOP,3,0);assert(r.phase==HP_COMPLETE&&r.result==MOTION_TIMEOUT);
+    // A previous TX/ACK failure can leave only the persistent obligation.
+    // Every new STOP must retain that joint, while consecutive identities do
+    // not resend or extend the outstanding request's deadline.
+    fixture();joints[0].stop_required=true;
+    r=issue(HP_STOP,2,0);assert(r.phase==HP_ACCEPTED&&stop_mask==1&&stop_calls==1&&!armed);
+    original_stop_started=stop_started;fake_now+=2;
+    r=issue(HP_STOP,3,0);assert(r.phase==HP_ACCEPTED&&stop_mask==1&&stop_calls==1&&stop_started==original_stop_started);
+    supervise(fake_now);assert(host.active_id==3);
+    stop_confirmation[0]=true;supervise(fake_now);assert(!host.active_id);
+    r=issue(HP_STOP,3,0);assert(r.phase==HP_COMPLETE&&r.result==MOTION_OK);
+    fixture();joints[0].stop_required=true;
+    r=issue(HP_STOP,2,0);assert(r.phase==HP_ACCEPTED);
+    fake_now+=2000;supervise(fake_now);assert(!host.active_id);
+    r=issue(HP_STOP,2,0);assert(r.phase==HP_COMPLETE&&r.result==MOTION_TIMEOUT);
+    r=issue(HP_STOP,3,0);assert(r.phase==HP_ACCEPTED&&stop_calls==2&&stop_mask==1&&stop_started==fake_now);
     // New IDs renew an existing lease during motion; old IDs cannot refresh it.
     fixture();selected=COMPONENT_Z|COMPONENT_HOST;arm.selected=selected;stage=2;
     arm.config.wiring_confirmed=arm.config.stop_plan_confirmed=true;
@@ -306,11 +310,11 @@ int main(void) {
     r=issue(HP_ARM,2,1000);assert(r.result==MOTION_OK);
     r=issue(HP_MAGNET,3,1);assert(r.result==MOTION_OK&&actuator_calls==1&&effector.magnet_on);
     // Long driver preparation must not starve an already outstanding QDD stop.
-    for(unsigned axis=0;axis<2;++axis)for(unsigned state=0;state<3;++state){
+    for(unsigned axis=0;axis<2;++axis)for(unsigned state=0;state<4;++state){
         fixture();selected=COMPONENT_Z|COMPONENT_QDD0|COMPONENT_QDD1|COMPONENT_HOST;arm.selected=selected;
-        joints[axis].holding=state==0;joints[axis].is_busy=state==1;joints[axis].stop_pending=state==2;
+        joints[axis].holding=state==0;joints[axis].is_busy=state==1;joints[axis].stop_pending=state==2;joints[axis].stop_required=state==3;
         r=issue(HP_PREPARE_Z,2,0);assert(r.result==MOTION_BUSY&&!prepare_calls&&!actuator_calls);
-        joints[axis].holding=joints[axis].is_busy=joints[axis].stop_pending=false;
+        joints[axis].holding=joints[axis].is_busy=joints[axis].stop_pending=joints[axis].stop_required=false;
         r=issue(HP_PREPARE_Z,3,0);assert(r.result==MOTION_OK&&prepare_calls==1&&!actuator_calls);
     }
     // Fresh telemetry must reflect the result, not the state before dispatch.
@@ -365,18 +369,12 @@ int main(void) {
         r=issue(HP_MOVE_Z,3,0);assert(r.phase==HP_COMPLETE&&r.result==MOTION_TIMEOUT);
         assert(app_diagnostics.loop_overruns==1);
     }
-    // Commanded torque limiting is compatible with HOLD, but measured motion
-    // and unrelated limiting/fault status still prevent STOP completion.
+    // HOLD mode/status/velocity combinations are tested against the actual
+    // proof helper in test_qdd.c; runtime must await its positive result.
     fixture();joints[0].holding=true;joints[0].config.stop_policy=QDD_STOP_HOLD;
     r=issue(HP_STOP,2,0);assert(r.phase==HP_ACCEPTED);
-    joints[0].stop_acknowledged=true;motors[0].result.mode=MOTEUS_MODE_POSITION;
-    motors[0].result.fault=102;joints[0].output_velocity_rad_s=.1f;
     supervise(fake_now);assert(host.active_id==2);
-    joints[0].output_velocity_rad_s=0;motors[0].result.velocity=.1f;
-    supervise(fake_now);assert(host.active_id==2);
-    motors[0].result.velocity=0;motors[0].result.fault=100;
-    supervise(fake_now);assert(host.active_id==2);
-    motors[0].result.fault=102;supervise(fake_now);assert(!host.active_id);
+    stop_confirmation[0]=true;supervise(fake_now);assert(!host.active_id);
     r=issue(HP_STOP,2,0);assert(r.phase==HP_COMPLETE&&r.result==MOTION_OK);
     printf("runtime %s: selection, telemetry, CAN fault ordering, lease/STOP and timing passed\n",APP_DIAGNOSTIC?"diagnostic":"production");
     return 0;

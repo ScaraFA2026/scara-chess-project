@@ -37,6 +37,9 @@ typedef struct __QDDJoint {
     bool allocated, configured, calibrated, is_busy, holding;
     bool output_valid, seen_feedback, stop_pending, stop_acknowledged;
     bool controller_position_seen;
+    /* Owned actuation survives TX/ACK failures. This obligation does not
+     * maintain torque. HOLD ownership retires only through explicit recovery. */
+    bool stop_required;
     float target_rad, measured_rad, output_rad, output_velocity_rad_s;
     uint32_t output_ms, output_sequence, settled_output_sequence;
     uint32_t last_feedback_ms, last_tx_ms, start_ms, consumed_rx, consumed_invalid_rx;
@@ -63,6 +66,8 @@ void qdd_tick(QDDJoint_t *, uint32_t now_ms);
 motion_result_t qdd_validate_active(const QDDJoint_t *, uint32_t now_ms);
 motion_result_t qdd_status(const QDDJoint_t *, uint32_t now_ms);
 motion_result_t qdd_stop(QDDJoint_t *, uint32_t now_ms);
+/* Read-only full stop evidence, not merely a controller mode acknowledgement. */
+bool qdd_stop_confirmed(const QDDJoint_t *, uint32_t now_ms);
 /* Recovery never establishes a reference or resumes motion. */
 motion_result_t qdd_recover(QDDJoint_t *, uint32_t now_ms);
 uint32_t qdd_feedback_age(const QDDJoint_t *, uint32_t now_ms);
