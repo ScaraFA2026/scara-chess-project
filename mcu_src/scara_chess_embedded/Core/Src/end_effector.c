@@ -218,15 +218,25 @@ motion_result_t end_effector_stop(EndEffector_t *ef, motion_result_t reason) {
     /* Deliberately retain enable and magnet. A load may fall if either is removed. */
     return ef->result;
 }
-motion_result_t end_effector_tick(EndEffector_t *ef, uint32_t now) {
+motion_result_t end_effector_validate_active(const EndEffector_t *ef, uint32_t now) {
     if (!ef) return MOTION_INVALID;
-    if (!ef->driver_ready) return ef->result;
+    if (ef->enabled && ef->result != MOTION_OK && ef->result != MOTION_BUSY &&
+        ef->result != MOTION_UNHOMED) return ef->result;
+    if (!ef->driver_ready) return MOTION_OK;
     bool home = ef->phase >= EF_HOME_SETUP;
     if (ef->phase != EF_IDLE && (uint32_t)(now - ef->start_ms) >=
         (home ? ef->config.home_timeout_ms : ef->config.move_timeout_ms))
-        return end_effector_stop(ef, MOTION_TIMEOUT);
+        return MOTION_TIMEOUT;
     if (ef->enabled && (uint32_t)(now - ef->last_driver_check_ms) > EF_DRIVER_MAX_AGE_MS)
-        return end_effector_stop(ef, MOTION_STALE);
+        return MOTION_STALE;
+    return MOTION_OK;
+}
+motion_result_t end_effector_tick(EndEffector_t *ef, uint32_t now) {
+    if (!ef) return MOTION_INVALID;
+    motion_result_t fault = end_effector_validate_active(ef, now);
+    if (fault != MOTION_OK) return end_effector_stop(ef, fault);
+    if (!ef->driver_ready) return ef->result;
+    bool home = ef->phase >= EF_HOME_SETUP;
     if (home) {
         bool active = HAL_GPIO_ReadPin(J2_HALL_GPIO_Port, J2_HALL_Pin) == ef->config.hall_active_level;
         if (ef->phase == EF_HOME_DEBOUNCE) {

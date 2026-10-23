@@ -282,6 +282,13 @@ static motion_result_t dispatch_action(void *user, const hp_command_t *c, hp_rep
             return fault;
         }
     }
+    if ((selected & COMPONENT_Z) && arm.ef) {
+        motion_result_t fault = end_effector_validate_active(arm.ef, now);
+        if (fault != MOTION_OK) {
+            fail(fault);
+            return fault;
+        }
+    }
     if (c->opcode == HP_ARM) {
         /* A new identity can extend an already-authorized, unexpired session.
          * Expiration is checked here as well as in supervise: receive processing
