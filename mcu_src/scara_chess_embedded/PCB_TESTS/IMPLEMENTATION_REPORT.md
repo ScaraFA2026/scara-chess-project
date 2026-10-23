@@ -17,3 +17,17 @@ Reference: https://www.bourns.com/docs/product-datasheets/pec11r.pdf
 
 This replaces the unfiltered TIM4 counting approach only inside PCB_TESTS.
 The application's timer configuration is retained.
+
+## AS5048A communication without a magnet
+
+Two sensors use SPI2 and PC6/PC7 chip selects. The test reads stored zero-offset
+registers, then sends an invalid-parity READ of the communication-error register.
+It must observe the parity-error bit and then successfully clear it. This rejects
+stuck-low MISO even when its all-zero read would otherwise pass parity validation.
+No angle, magnitude, magnetic diagnostics, configuration writes or OTP writes are used.
+MOSI must be connected; the three-wire MOSI-tied-high arrangement reads angles only.
+
+The small C transport in Drivers/as5048a_stm32 is adapted from a GitHub MIT driver;
+its provenance and local changes are documented there. Tests cover both chip
+selects, response pipelining, corrupt parity, stuck-low/high MISO, timeout cleanup,
+and absence of register writes. These are simulated protocol tests, not hardware proof.

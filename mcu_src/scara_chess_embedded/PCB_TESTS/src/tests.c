@@ -1,5 +1,9 @@
 #include "tests.h"
 
+#if AS5048A_COMPONENT_TEST || COMPREHENSIVE_TEST
+#include "as5048a_test.h"
+#endif
+
 #if ROTARY_COMPONENT_TEST || COMPREHENSIVE_TEST
 #include "rotary_test.h"
 #endif
@@ -19,6 +23,9 @@
 
 void pcb_tests_init(void)
 {
+#if AS5048A_COMPONENT_TEST || COMPREHENSIVE_TEST
+    as5048a_test_init();
+#endif
 #if ROTARY_COMPONENT_TEST || COMPREHENSIVE_TEST
     rotary_test_init();
 #endif
@@ -38,6 +45,9 @@ void pcb_tests_init(void)
 
 void pcb_tests_run(void)
 {
+#if AS5048A_COMPONENT_TEST || COMPREHENSIVE_TEST
+    as5048a_test_run();
+#endif
 #if ROTARY_COMPONENT_TEST || COMPREHENSIVE_TEST
     rotary_test_run();
 #endif

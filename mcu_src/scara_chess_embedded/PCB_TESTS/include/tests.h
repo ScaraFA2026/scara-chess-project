@@ -20,12 +20,16 @@
 #define LED_COMPONENT_TEST 1
 #endif
 
-/* Runs all implemented component tests together. */
+#ifndef AS5048A_COMPONENT_TEST
+#define AS5048A_COMPONENT_TEST 0
+#endif
+
 #ifndef ROTARY_COMPONENT_TEST
 #define ROTARY_COMPONENT_TEST 0
 #endif
 
 #ifndef COMPREHENSIVE_TEST
+/* Runs all implemented component tests together. */
 #define COMPREHENSIVE_TEST 0
 #endif
 
