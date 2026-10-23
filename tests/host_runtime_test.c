@@ -12,7 +12,7 @@ uint32_t SystemCoreClock=170000000U;
 FDCAN_HandleTypeDef hfdcan1; SPI_HandleTypeDef hspi3;
 TIM_HandleTypeDef htim4={&fake_tim};
 static uint32_t fake_now;
-static unsigned actuator_calls, stop_calls, oled_mask_seen, rotary_start_calls, prepare_calls;
+static unsigned actuator_calls, stop_calls, oled_mask_seen, rotary_start_calls, prepare_calls, sequence_ticks;
 static QDDJoint_t joints[2]; static EndEffector_t effector;
 static moteus_motor_t motors[2];
 static motion_result_t active_validation_result[2],ef_validation_result;
@@ -77,7 +77,7 @@ motion_result_t end_effector_home(EndEffector_t*e,uint32_t n){(void)n;++actuator
 motion_result_t end_effector_start_z(EndEffector_t*e,float z,uint32_t n){(void)z;(void)n;++actuator_calls;e->result=MOTION_BUSY;return MOTION_OK;}
 motion_result_t end_effector_set_magnet(EndEffector_t*e,bool on){++actuator_calls;e->magnet_on=on;return MOTION_OK;}
 motion_result_t sequence_start(scara_sequence_t*s,const float t[6],uint32_t n){(void)s;(void)t;(void)n;++actuator_calls;return MOTION_OK;}
-motion_result_t sequence_tick(scara_sequence_t*s,uint32_t n){(void)n;return s->result;}
+motion_result_t sequence_tick(scara_sequence_t*s,uint32_t n){(void)n;++sequence_ticks;return s->result;}
 
 static hp_reply_t issue(hp_opcode_t op,uint32_t id,uint32_t arg) {
     hp_command_t c={.opcode=op,.session=10,.id=id,.boot_token=op==HP_STATUS?0:host.boot_token,
@@ -91,7 +91,7 @@ static void fixture(void) {
     memset(active_validation_result,0,sizeof(active_validation_result));ef_validation_result=MOTION_OK;
     memset(&displays,0,sizeof(displays));memset((void*)&app_diagnostics,0,sizeof(app_diagnostics));
     armed=false;ready=false;stage=selected=active_axis=stop_mask=stop_started=0;active_op=0;
-    tx_head=tx_count=0;actuator_calls=stop_calls=oled_mask_seen=rotary_start_calls=prepare_calls=0;fake_now=100;
+    tx_head=tx_count=0;actuator_calls=stop_calls=oled_mask_seen=rotary_start_calls=prepare_calls=sequence_ticks=0;fake_now=100;
     rx_pending=false;bus_off=service_delay_ms=0;bus_status_result=HAL_OK;bus_healthy=true;
     last_tick_ms=fake_now;last_cycles=0;fake_dwt.CYCCNT=0;
     hp_init(&host,99);arm.joint[0]=&joints[0];arm.joint[1]=&joints[1];arm.ef=&effector;
@@ -253,6 +253,32 @@ int main(void) {
         assert(!actuator_calls&&!prepare_calls&&stop_calls==1&&!(r.flags&1U));
         assert(effector.magnet_on==(i==6));
     }
+    // A successful SPI job can cross a health/deadline boundary after the EF
+    // tick. Supervision must revalidate before advancing an active sequence.
+    for(unsigned error=0;error<sizeof(validation_errors)/sizeof(validation_errors[0]);error++) {
+        fixture();selected=COMPONENT_ALL;arm.selected=selected;stage=3;
+        arm.config.wiring_confirmed=arm.config.stop_plan_confirmed=true;
+        arm.config.sequence.confirmed=true;arm.config.sequence.clearance_mm=50;
+        effector.driver_ready=effector.enabled=effector.magnet_on=true;
+        r=issue(HP_ARM,2,1000);assert(r.result==MOTION_OK);
+        r=issue(HP_PICK_PLACE,3,0);assert(r.phase==HP_ACCEPTED&&actuator_calls==1);
+        arm.sequence.result=MOTION_BUSY;
+        assert(effector.result==MOTION_OK);
+        ef_validation_result=validation_errors[error];
+        supervise(fake_now);
+        assert(!armed&&!host.active_id&&arm.fault==validation_errors[error]);
+        assert(!sequence_ticks&&actuator_calls==1&&stop_calls==1&&effector.magnet_on);
+        r=issue(HP_PICK_PLACE,3,0);
+        assert(r.phase==HP_COMPLETE&&r.result==validation_errors[error]);
+    }
+    // Unselected Z retains the existing cached-fault policy during supervision.
+    fixture();selected=COMPONENT_MAGNET|COMPONENT_HOST;stage=2;
+    arm.config.wiring_confirmed=arm.config.stop_plan_confirmed=true;
+    effector.enabled=true;ef_validation_result=MOTION_STALE;
+    r=issue(HP_ARM,2,1000);assert(r.result==MOTION_OK);
+    supervise(fake_now);assert(armed&&arm.fault==MOTION_OK&&!stop_calls);
+    effector.result=MOTION_COMM;
+    supervise(fake_now);assert(!armed&&arm.fault==MOTION_COMM&&stop_calls==1);
     fixture();selected=COMPONENT_MAGNET|COMPONENT_HOST;stage=2;
     arm.config.wiring_confirmed=arm.config.stop_plan_confirmed=true;
     ef_validation_result=MOTION_STALE; /* Unselected Z does not gate this diagnostic. */
