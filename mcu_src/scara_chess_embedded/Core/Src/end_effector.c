@@ -107,6 +107,14 @@ motion_result_t end_effector_prepare_driver(EndEffector_t *ef) {
     ef->result = MOTION_NOT_CONFIGURED;
     motion_result_t p = end_effector_probe(ef);
     if (p != MOTION_OK) return ef->result = p;
+    uint32_t gstat;
+    if (!tmc2240_port_read(TMC2240_GSTAT, &gstat) ||
+        !tmc2240_port_read(TMC2240_DRVSTATUS, &ef->driver_status)) return ef->result = MOTION_COMM;
+    if ((gstat & ~0x1dU) || (ef->driver_status & 0x1e003000U)) return ef->result = MOTION_DEVICE_FAULT;
+    /* GSTAT's documented boot history includes both undervoltage flags.
+     * Acknowledge it only while disabled, before the register proof below:
+     * a reset during configuration must remain latched for the final check. */
+    if (!tmc2240_port_write(TMC2240_GSTAT, gstat & 0x1dU)) return ef->result = MOTION_COMM;
     const ef_config_t *c = &ef->config;
     const uint8_t reg[] = { TMC2240_GCONF, TMC2240_DRV_CONF, TMC2240_GLOBAL_SCALER, TMC2240_IHOLD_IRUN, TMC2240_CHOPCONF };
     const uint32_t value[] = { c->tmc_gconf, c->tmc_drv_conf, c->tmc_global_scaler, c->tmc_ihold_irun, c->tmc_chopconf };
@@ -114,14 +122,9 @@ motion_result_t end_effector_prepare_driver(EndEffector_t *ef) {
     for (unsigned i = 0; i < 5; ++i) {
         if (!tmc2240_port_write_checked(reg[i], value[i], mask[i])) return ef->result = MOTION_COMM;
     }
-    uint32_t gstat;
     if (!tmc2240_port_read(TMC2240_GSTAT, &gstat) ||
         !tmc2240_port_read(TMC2240_DRVSTATUS, &ef->driver_status)) return ef->result = MOTION_COMM;
-    if ((gstat & ~0x09U) || (ef->driver_status & 0x1e003000U)) return ef->result = MOTION_DEVICE_FAULT;
-    /* Clear only documented reset flags after the register image has been read back. */
-    if (!tmc2240_port_write(TMC2240_GSTAT, gstat & 0x09U) ||
-        !tmc2240_port_read(TMC2240_GSTAT, &gstat)) return ef->result = MOTION_COMM;
-    if (gstat) return ef->result = MOTION_DEVICE_FAULT;
+    if (gstat || (ef->driver_status & 0x1e003000U)) return ef->result = MOTION_DEVICE_FAULT;
     ef->driver_ready = true; ef->last_driver_check_ms = HAL_GetTick();
     ef->result = MOTION_UNHOMED;
     return MOTION_OK;

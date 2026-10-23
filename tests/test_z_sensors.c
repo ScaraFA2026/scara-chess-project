@@ -15,6 +15,7 @@ static int spi_failure;
 static uint32_t spi_fail_at;
 static int ignored_write_reg = -1;
 static bool gstat_clear_stuck;
+static uint32_t gstat_on_config_write, drvstatus_after_clear;
 static uint32_t registers[128];
 static uint8_t pending_tmc;
 static uint16_t pending_as, as_angle=8192, as_diag=0x100;
@@ -35,8 +36,12 @@ HAL_StatusTypeDef HAL_SPI_TransmitReceive(SPI_HandleTypeDef *s,uint8_t *tx,uint8
         if(tx[0]&0x80) {
             uint32_t v=((uint32_t)tx[1]<<24)|((uint32_t)tx[2]<<16)|((uint32_t)tx[3]<<8)|tx[4];
             if ((int)r != ignored_write_reg) {
-                if(r==TMC2240_GSTAT) { if(!gstat_clear_stuck) registers[r]&=~v; }
+                if(r==TMC2240_GSTAT) {
+                    if(!gstat_clear_stuck) registers[r]&=~v;
+                    registers[TMC2240_DRVSTATUS]|=drvstatus_after_clear;
+                }
                 else registers[r]=v;
+                if(r==TMC2240_GCONF) registers[TMC2240_GSTAT]|=gstat_on_config_write;
             }
         }
         pending_tmc=r;
@@ -90,8 +95,15 @@ int main(void) {
     assert(test_gpio.odr&STEP_J2_EN_Pin);
     assert(!ef->enabled&&!ef->position_valid);
     registers[TMC2240_IOIN]=0x40000000;
-
+    /* Configuration alone is not a completed driver register/readback proof. */
+    const uint32_t home_unready_writes=writes,home_unready_frames=spi_frames;
+    assert(end_effector_home(ef,0)==MOTION_NOT_CONFIGURED);
+    assert(writes==home_unready_writes&&spi_frames==home_unready_frames&&starts==0);
+    assert(!ef->enabled&&ef->phase==EF_IDLE&&!(test_tim1.CR1&TIM_CR1_CEN));
+    /* TMC2240 Rev 2 GSTAT reset value: reset, uv_cp, register_reset, vm_uvlo. */
+    registers[TMC2240_GSTAT]=0x1d;
     assert(end_effector_prepare_driver(ef)==MOTION_OK&&!ef->enabled);
+    assert(registers[TMC2240_GSTAT]==0&&ef->driver_ready&&starts==0);
     assert(end_effector_preflight(ef,1)==MOTION_UNHOMED);
     test_gpio.idr=J2_HALL_Pin;
     assert(end_effector_home(ef,0)==MOTION_DEVICE_FAULT&&starts==0);
@@ -164,11 +176,11 @@ int main(void) {
     assert(end_effector_start_z(&boundary,1,100063)==MOTION_NOT_CONFIGURED&&starts==prev_starts);
     registers[TMC2240_IOIN]=0x40000000;
 
-    /* Preparation is a transaction: any one of its 24 physical frames can
-     * fail, including the final reset-flag readback, without retaining ready. */
+    /* Preparation is a transaction: any one of its 26 physical frames can
+     * fail, including the final status readback, without retaining ready. */
     EndEffector_t retry;
     prev_starts=starts;
-    for(unsigned failure=1;failure<=24;failure++) {
+    for(unsigned failure=1;failure<=26;failure++) {
         retry=*ef;retry.enabled=false;retry.driver_ready=true;retry.position_valid=true;
         retry.absolute_height=0;retry.result=MOTION_OK;retry.phase=EF_IDLE;
         registers[TMC2240_GSTAT]=0;spi_fail_at=spi_frames+failure;
@@ -178,10 +190,41 @@ int main(void) {
     }
     spi_fail_at=0;
     retry=*ef;retry.enabled=false;retry.phase=EF_IDLE;
-    registers[TMC2240_GSTAT]=9;gstat_clear_stuck=true;
+    registers[TMC2240_GSTAT]=0x1d;gstat_clear_stuck=true;
     assert(end_effector_prepare_driver(&retry)==MOTION_DEVICE_FAULT&&!retry.driver_ready);
     gstat_clear_stuck=false;
     assert(end_effector_prepare_driver(&retry)==MOTION_OK&&retry.driver_ready&&registers[TMC2240_GSTAT]==0);
+    /* New reset/undervoltage evidence during configuration cannot be erased
+     * by startup acknowledgement after the register proof. */
+    const uint32_t startup_bits[]={1,4,8,16};
+    for(unsigned i=0;i<sizeof(startup_bits)/sizeof(startup_bits[0]);++i) {
+        gstat_on_config_write=startup_bits[i];
+        assert(end_effector_prepare_driver(&retry)==MOTION_DEVICE_FAULT&&!retry.driver_ready);
+        assert(registers[TMC2240_GSTAT]==startup_bits[i]&&!retry.enabled&&starts==prev_starts);
+        gstat_on_config_write=0;
+        assert(end_effector_prepare_driver(&retry)==MOTION_OK&&registers[TMC2240_GSTAT]==0);
+    }
+    /* Critical status appearing after acknowledgement also invalidates ready. */
+    drvstatus_after_clear=1U<<25;
+    assert(end_effector_prepare_driver(&retry)==MOTION_DEVICE_FAULT&&!retry.driver_ready);
+    drvstatus_after_clear=0;registers[TMC2240_DRVSTATUS]=0;
+    const uint32_t rejected_flags[]={2,0x20,UINT32_MAX};
+    for(unsigned i=0;i<sizeof(rejected_flags)/sizeof(rejected_flags[0]);++i) {
+        registers[TMC2240_GSTAT]=rejected_flags[i];
+        assert(end_effector_prepare_driver(&retry)==MOTION_DEVICE_FAULT&&!retry.driver_ready);
+        assert(registers[TMC2240_GSTAT]==rejected_flags[i]);
+    }
+    registers[TMC2240_GSTAT]=0;
+    /* Operational health checks must never acknowledge startup-history bits. */
+    for(unsigned i=0;i<sizeof(startup_bits)/sizeof(startup_bits[0]);++i) {
+        assert(end_effector_prepare_driver(&retry)==MOTION_OK);
+        registers[TMC2240_GSTAT]=startup_bits[i];
+        retry.position_valid=true;retry.absolute_height=1;retry.result=MOTION_OK;
+        assert(end_effector_service_driver(&retry,tick_ms+EF_DRIVER_POLL_MS)==MOTION_DEVICE_FAULT);
+        assert(!retry.driver_ready&&!retry.position_valid&&retry.magnet_on&&starts==prev_starts);
+        assert(registers[TMC2240_GSTAT]==startup_bits[i]);
+    }
+    assert(end_effector_prepare_driver(&retry)==MOTION_OK);
     registers[TMC2240_GLOBAL_SCALER]=0;ignored_write_reg=TMC2240_GLOBAL_SCALER;
     assert(end_effector_prepare_driver(&retry)==MOTION_COMM&&!retry.driver_ready);
     assert(tmc2240_port_error()==HAL_ERROR);ignored_write_reg=-1;
