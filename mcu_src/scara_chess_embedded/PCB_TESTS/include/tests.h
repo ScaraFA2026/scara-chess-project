@@ -13,7 +13,11 @@
 #endif
 
 #ifndef OLED_COMPONENT_TEST
-#define OLED_COMPONENT_TEST 1
+#define OLED_COMPONENT_TEST 0
+#endif
+
+#ifndef LED_COMPONENT_TEST
+#define LED_COMPONENT_TEST 1
 #endif
 
 /* Runs all implemented component tests together. */
@@ -23,9 +27,9 @@
 
 /**
  * @ brief : Initialize enabled PCB tests once after peripheral and serial setup.
- *           Call before the main loop because OLED initialization blocks.
+ *           Call before the main loop because OLED and LED startup use delays.
  * @ param : None.
- * @ return : None. OLED initialization errors are printed to the serial terminal.
+ * @ return : None. Test status is printed to the serial terminal.
  */
 void pcb_tests_init(void);
 

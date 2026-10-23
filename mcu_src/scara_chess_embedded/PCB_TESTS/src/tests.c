@@ -1,5 +1,9 @@
 #include "tests.h"
 
+#if LED_COMPONENT_TEST || COMPREHENSIVE_TEST
+#include "led_test.h"
+#endif
+
 #if BUTTON_COMPONENT_TEST || COMPREHENSIVE_TEST
 #include "button_test.h"
 #endif
@@ -11,6 +15,10 @@
 
 void pcb_tests_init(void)
 {
+#if LED_COMPONENT_TEST || COMPREHENSIVE_TEST
+    led_test_init();
+#endif
+
 #if OLED_COMPONENT_TEST || COMPREHENSIVE_TEST
     OledStatus status = oled_test_init();
     if (status != OLED_OK) {
@@ -23,6 +31,10 @@ void pcb_tests_init(void)
 
 void pcb_tests_run(void)
 {
+#if LED_COMPONENT_TEST || COMPREHENSIVE_TEST
+    led_test_run();
+#endif
+
 #if BUTTON_COMPONENT_TEST || COMPREHENSIVE_TEST
     button_test_run();
 #endif
