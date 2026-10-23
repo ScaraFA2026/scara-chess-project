@@ -143,8 +143,13 @@ int main(void) {
     supervise(fake_now);assert(host.active_id==6); // no acknowledgement yet
     r=issue(HP_MOVE_JOINT,3,0);assert(r.phase==HP_COMPLETE&&r.result==MOTION_DEVICE_FAULT&&actuator_calls==1);
     joints[0].stop_acknowledged=true;joints[0].output_velocity_rad_s=0;
+    /* Isolate validity from age: every other STOP prerequisite is satisfied. */
+    joints[0].output_ms=fake_now;
     joints[0].output_valid=false;supervise(fake_now);assert(host.active_id==6);
-    joints[0].output_valid=true;supervise(fake_now);assert(host.active_id==6); // stale sample
+    /* Isolate age with a valid sample at the exact freshness deadline. */
+    joints[0].output_valid=true;
+    joints[0].output_ms=fake_now-joints[0].config.feedback_timeout_ms;
+    supervise(fake_now);assert(host.active_id==6); // stale sample
     joints[0].output_ms=fake_now;motors[0].result.fault=1;supervise(fake_now);assert(host.active_id==6);
     motors[0].result.fault=0;motors[0].result.mode=MOTEUS_MODE_POSITION;supervise(fake_now);assert(host.active_id==6);
     motors[0].result.mode=MOTEUS_MODE_STOPPED;motors[0].result.velocity=NAN;supervise(fake_now);assert(host.active_id==6);
