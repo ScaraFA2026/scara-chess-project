@@ -523,9 +523,14 @@ static void supervise(uint32_t now) {
     }
     for (unsigned i = 0; i < 2; ++i)
         if ((selected & (COMPONENT_QDD0 << i)) && arm.joint[i] &&
-            arm.joint[i]->fault != MOTION_OK && arm.fault == MOTION_OK && armed) {
-            fail(arm.joint[i]->fault);
-            return;
+            arm.fault == MOTION_OK && armed) {
+            /* SPI work can update an encoder or cross a deadline after the
+             * QDD tick. Revalidate before any completion or sequence action. */
+            motion_result_t fault = qdd_validate_active(arm.joint[i], now);
+            if (fault != MOTION_OK) {
+                fail(fault);
+                return;
+            }
         }
     if (arm.ef && arm.ef->enabled && arm.fault == MOTION_OK) {
         /* A successful SPI job can cross a deadline after the EF tick.

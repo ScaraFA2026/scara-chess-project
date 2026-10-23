@@ -271,6 +271,27 @@ int main(void) {
         r=issue(HP_PICK_PLACE,3,0);
         assert(r.phase==HP_COMPLETE&&r.result==validation_errors[error]);
     }
+    // Fresh selected-QDD validation must precede standalone Z completion and
+    // sequence advancement even while the cached joint fault remains healthy.
+    const hp_opcode_t completed_ops[]={HP_MOVE_Z,HP_PICK_PLACE};
+    for(unsigned axis=0;axis<2;++axis)
+    for(unsigned error=0;error<sizeof(validation_errors)/sizeof(validation_errors[0]);error++)
+    for(unsigned op=0;op<sizeof(completed_ops)/sizeof(completed_ops[0]);op++) {
+        fixture();selected=COMPONENT_ALL;arm.selected=selected;stage=3;
+        arm.config.wiring_confirmed=arm.config.stop_plan_confirmed=true;
+        arm.config.sequence.confirmed=true;arm.config.sequence.clearance_mm=50;
+        effector.driver_ready=effector.enabled=effector.magnet_on=true;
+        r=issue(HP_ARM,2,1000);assert(r.result==MOTION_OK);
+        r=issue(completed_ops[op],3,0);assert(r.phase==HP_ACCEPTED&&actuator_calls==1);
+        effector.result=arm.sequence.result=MOTION_OK;
+        assert(joints[axis].fault==MOTION_OK);
+        active_validation_result[axis]=validation_errors[error];
+        supervise(fake_now);
+        assert(!armed&&!host.active_id&&arm.fault==validation_errors[error]);
+        assert(!sequence_ticks&&actuator_calls==1&&stop_calls==1&&effector.magnet_on);
+        r=issue(completed_ops[op],3,0);
+        assert(r.phase==HP_COMPLETE&&r.result==validation_errors[error]);
+    }
     // Unselected Z retains the existing cached-fault policy during supervision.
     fixture();selected=COMPONENT_MAGNET|COMPONENT_HOST;stage=2;
     arm.config.wiring_confirmed=arm.config.stop_plan_confirmed=true;

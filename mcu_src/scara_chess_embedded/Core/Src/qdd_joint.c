@@ -230,7 +230,9 @@ static motion_result_t active_check(const QDDJoint_t *j, uint32_t now,
     if (fresh && j->motor->result.mode != MOTEUS_MODE_POSITION &&
         (j->controller_position_seen || now - j->start_ms >= j->config.feedback_timeout_ms))
         return MOTION_DEVICE_FAULT;
-    if (!j->is_busy && fresh &&
+    /* A settled target is fixed: either currently valid sample can reveal
+     * drift, including an encoder job completed after this tick consumed CAN. */
+    if (!j->is_busy &&
         (fabsf(j->output_rad - j->target_rad) > j->config.position_tolerance_rad ||
          fabs(measured - j->target_rad) > j->config.position_tolerance_rad))
         return MOTION_DEVICE_FAULT;
