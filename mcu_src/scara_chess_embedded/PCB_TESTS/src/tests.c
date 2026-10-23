@@ -1,4 +1,5 @@
 #include "tests.h"
+#include "qdd_test.h"
 
 #if HALL_COMPONENT_TEST || COMPREHENSIVE_TEST
 #include "hall_test.h"
@@ -27,6 +28,9 @@
 
 void pcb_tests_init(void)
 {
+#if QDD_COMPONENT_TEST || QDD_BLOCKING_TEST || COMPREHENSIVE_TEST
+    qdd_test_init(QDD_BLOCKING_TEST != 0);
+#endif
 #if HALL_COMPONENT_TEST || COMPREHENSIVE_TEST
     hall_test_init();
 #endif
@@ -52,6 +56,9 @@ void pcb_tests_init(void)
 
 void pcb_tests_run(void)
 {
+#if QDD_COMPONENT_TEST || QDD_BLOCKING_TEST || COMPREHENSIVE_TEST
+    qdd_test_run();
+#endif
 #if HALL_COMPONENT_TEST || COMPREHENSIVE_TEST
     hall_test_run();
 #endif

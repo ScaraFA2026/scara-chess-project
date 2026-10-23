@@ -47,3 +47,38 @@ the PCB/cabled sensors. A disconnected input reads RELEASED and is not detected
 as a wiring fault. Test each sensor with both magnet poles; it is unipolar.
 
 Reference: https://32840900.s21i.faiusr.com/61/1/ABUIABA9GAAgr4b4wgYot8Dw6Ac.pdf
+
+## QDD100 CAN and motion
+
+Reuses the existing moteus driver for IDs 1 and 2. Select QDD_COMPONENT_TEST for
+nonblocking operation or QDD_BLOCKING_TEST alone for blocking CAN transactions.
+Both stop/acknowledge both motors first, then move each through absolute output
+targets -1, +1, 0 revolutions, one motor at a time. Speed is 0.05 rev/s (3 RPM),
+acceleration 0.10 rev/s² and torque 0.10 Nm. These are test defaults, not calibrated
+arm limits. Output units require the controller's existing rotor-to-output ratio
+to be correct. Starting outside [-1,+1] fails without starting the sequence.
+Five consecutive samples within 0.01 rev and 0.01 rev/s accept a target; reaching
+it at the torque cap is not guaranteed. Movement times out after 60 s per target.
+
+The 200 ms controller watchdog, velocity and acceleration fields are explicitly
+enabled in the command format: the existing library otherwise silently omits them.
+CAN replies time out after 100 ms. Failures request STOP on both motors; lost CAN
+cannot confirm stopping. Reset to retry; no automatic recalibration or recovery.
+Blocking means waiting for the CAN reply, not assuming physical motion completed.
+It is intentionally incompatible with COMPREHENSIVE_TEST.
+
+The PCB-specific RX callback bounds interrupt work and rejects incomplete,
+malformed, nonfinite or misaddressed replies before passing them to the existing
+parser. It accepts the short register groups used by the default query. Extended
+count reply groups are rejected, not silently interpreted by the existing parser.
+The original application's RX callback is retained behind !PCB_TEST_MODE.
+main.c/.ioc now allocate the extended CAN filter required by moteus_can_init.
+
+Host simulation passed both sequencing modes, both motor IDs, target settling,
+frame size checks, timeout and controller-fault paths under ASan/UBSan. Actual
+movement, bus timing, torque, watchdog behavior and stopping require bench tests.
+Expected output includes targets, feedback in millirevolutions, reached messages,
+then "QDD PASS: both sequences completed; both stopped."
+
+References: https://mjbots.github.io/moteus/protocol/registers/
+and https://mjbots.github.io/moteus/guides/configuration/

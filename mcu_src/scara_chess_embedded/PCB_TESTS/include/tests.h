@@ -37,6 +37,16 @@
 #define COMPREHENSIVE_TEST 0
 #endif
 
+#ifndef QDD_COMPONENT_TEST
+#define QDD_COMPONENT_TEST 0
+#endif
+#ifndef QDD_BLOCKING_TEST
+#define QDD_BLOCKING_TEST 0
+#endif
+#if QDD_BLOCKING_TEST && (QDD_COMPONENT_TEST || COMPREHENSIVE_TEST)
+#error "Select blocking QDD testing separately from the 50 Hz tests."
+#endif
+
 /**
  * @ brief : Initialize enabled PCB tests once after peripheral and serial setup.
  *           Call before the main loop because OLED and LED startup use delays.

@@ -74,11 +74,14 @@ QDDJoint_t* qdd_joint_init(FDCAN_HandleTypeDef *hfdcan, uint32_t motor_id,
 //}
 
 
+#include "tests.h"
+#if !PCB_TEST_MODE
 void HAL_FDCAN_RxFifo0Callback(FDCAN_HandleTypeDef *hfdcan, uint32_t RxFifo0ITs)
 {
     (void)RxFifo0ITs;
     moteus_fdcan_rx_callback(hfdcan);
 }
+#endif
 
 
 void qdd_calibrate(QDDJoint_t* joint){
