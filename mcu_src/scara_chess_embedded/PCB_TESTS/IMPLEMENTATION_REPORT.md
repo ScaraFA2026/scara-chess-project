@@ -82,3 +82,49 @@ then "QDD PASS: both sequences completed; both stopped."
 
 References: https://mjbots.github.io/moteus/protocol/registers/
 and https://mjbots.github.io/moteus/guides/configuration/
+
+## TMC2240 / two NEMA 14 channels
+
+J2 uses PC0 (TIM1_CH1), PC1 DIR, PA6 EN and PC8 CS. EF rotation uses PA7
+(TIM3_CH2), PB2 DIR, **PB10 EN** and PA15 CS. Both use SPI3. PB10 was unused
+in the .ioc and confirmed unused in the user's wiring. ST UM2505 maps it to
+Arduino D6/CN9 pin 7 and Morpho CN10 pin 25. It is a separate exposed GPIO;
+no other pin assignments were moved. This is a document/configuration check,
+not a physical continuity measurement. Do not electrically join PB10 and PA6.
+Independent enables let either driver be disabled without affecting the other.
+
+The original TMC2240 driver is reused with two cache instances instead of one.
+A PCB_TESTS transport supports both CS pins and latches 2 ms SPI timeouts instead
+of entering the application's Error_Handler. The original Core transport remains
+available outside PCB test mode. PC1 was an input; it is now the required DIR
+output in main.c and .ioc. Both enable outputs initialize HIGH (disabled).
+Add external EN pull-ups on the PCB if disabled operation during reset is required.
+
+Select STEPPER_J2_COMPONENT_TEST and/or STEPPER_EF_COMPONENT_TEST. Comprehensive
+mode includes J2; EF remains opt-in because the second motor has not arrived.
+Each selected channel checks version 0x40, configuration readback, and the driver's
+actual EN/DIR input register. It sends 256 rising STEP edges at 500 Hz, disables,
+waits 500 ms, reverses DIR, repeats, then disables. TIM1/TIM3 update interrupts
+count complete PWM2 pulses; no blocking delay or step toggling in the main loop.
+Hardware should show 1 ms LOW / 1 ms HIGH pulses. Completion is a pulse-count
+result, not encoder confirmation of rotation. Interrupt latency and actual pulse
+count/levels still need a logic-analyzer check.
+
+Host simulation using the real TMC register/cache code passed both channels,
+256 pulses in each direction, disable-on-completion and SPI-failure inhibition.
+ARM compilation passed with warnings treated as errors.
+
+Bench settings: SpreadCycle, 16 microsteps, current range 0 (1 A peak full scale),
+GLOBALSCALER 148, IRUN 31 and IHOLD 16. The run setting is nominally about 0.41 A
+RMS using the datasheet scaling, not a measured or motor-rated value. Adjust the
+named constants for the actual motor and verify coil current. No distance or angle
+is inferred from pulses because the motor step angle/mechanics are unconfirmed.
+Driver undervoltage/error flags and SPI failures stop both selected channels;
+failure to finish the pulse burst within 2 seconds also stops the test.
+
+Existing end_effector.c has an undeclared ef in check_spin_err, old STEP_EN names,
+and applies repetition-counter assumptions that do not cover TIM3. That application
+file is left unchanged. The test implements its own small sequence in PCB_TESTS.
+
+References: https://www.st.com/resource/en/user_manual/dm00556337-stm32g4-nucleo64-boards-mb1367-stmicroelectronics.pdf
+and https://www.analog.com/media/en/technical-documentation/data-sheets/tmc2240_datasheet.pdf

@@ -106,7 +106,7 @@ static inline void tmc2240_fieldWrite(uint16_t icID, RegisterField field, uint32
 
 // By default, support one IC in the cache
 #ifndef TMC2240_IC_CACHE_COUNT
-#define TMC2240_IC_CACHE_COUNT 1
+#define TMC2240_IC_CACHE_COUNT 2
 #endif
 
 typedef enum {

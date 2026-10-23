@@ -84,6 +84,8 @@ void Error_Handler(void);
 #define J0_HALL_GPIO_Port GPIOA
 #define STEP_J2_EN_Pin GPIO_PIN_6
 #define STEP_J2_EN_GPIO_Port GPIOA
+#define STEP_EF_EN_Pin GPIO_PIN_10
+#define STEP_EF_EN_GPIO_Port GPIOB
 #define STEP_EF_Pin GPIO_PIN_7
 #define STEP_EF_GPIO_Port GPIOA
 #define BUTTON1_Pin GPIO_PIN_0

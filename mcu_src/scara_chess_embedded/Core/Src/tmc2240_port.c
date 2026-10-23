@@ -1,4 +1,6 @@
 
+#include "tests.h"
+#if !PCB_TEST_MODE
 #include "main.h"
 #include "stm32g4xx_hal_spi.h"
 #include "TMC2240.h"
@@ -87,3 +89,4 @@ uint8_t tmc2240_getNodeAddress(uint16_t icID)
     (void)icID;
     return 0;
 }
+#endif
