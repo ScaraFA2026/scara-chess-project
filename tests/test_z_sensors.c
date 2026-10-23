@@ -70,6 +70,43 @@ static void advance(EndEffector_t *ef,uint32_t now) {
     (void)end_effector_tick(ef,now);
     assert(spi_frames==frames); /* Fast pulse/homing tick must never perform bus I/O. */
 }
+static void validation_unchanged(EndEffector_t *ef,uint32_t now,motion_result_t expected) {
+    EndEffector_t before;memcpy(&before,ef,sizeof before);
+    TIM_TypeDef timer_before;memcpy(&timer_before,&test_tim1,sizeof timer_before);
+    GPIO_TypeDef gpio_before;memcpy(&gpio_before,&test_gpio,sizeof gpio_before);
+    const uint32_t old_writes=writes,old_starts=starts,old_frames=spi_frames,old_tick=tick_ms;
+    for(unsigned repeat=0;repeat<3;repeat++)assert(end_effector_validate_active(ef,now)==expected);
+    assert(memcmp(&before,ef,sizeof before)==0);
+    assert(memcmp(&timer_before,&test_tim1,sizeof timer_before)==0);
+    assert(memcmp(&gpio_before,&test_gpio,sizeof gpio_before)==0);
+    assert(writes==old_writes&&starts==old_starts&&spi_frames==old_frames&&tick_ms==old_tick);
+}
+static void test_active_validation(void) {
+    assert(end_effector_validate_active(NULL,0)==MOTION_INVALID);
+    EndEffector_t ef={.result=MOTION_NOT_CONFIGURED};
+    validation_unchanged(&ef,UINT32_MAX,MOTION_OK); /* Passive diagnostics need no Z preparation. */
+    ef.enabled=true;ef.result=MOTION_COMM;
+    validation_unchanged(&ef,UINT32_MAX,MOTION_COMM);
+    ef.result=MOTION_UNHOMED;validation_unchanged(&ef,UINT32_MAX,MOTION_OK);
+    ef.driver_ready=true;ef.last_driver_check_ms=100;
+    validation_unchanged(&ef,100+EF_DRIVER_MAX_AGE_MS,MOTION_OK);
+    validation_unchanged(&ef,101+EF_DRIVER_MAX_AGE_MS,MOTION_STALE);
+    ef.last_driver_check_ms=UINT32_MAX-10;
+    validation_unchanged(&ef,(uint32_t)(ef.last_driver_check_ms+EF_DRIVER_MAX_AGE_MS),MOTION_OK);
+    validation_unchanged(&ef,(uint32_t)(ef.last_driver_check_ms+EF_DRIVER_MAX_AGE_MS+1),MOTION_STALE);
+    const ef_phase_t phases[]={EF_SETUP,EF_MOVING,EF_HOME_SETUP,EF_HOMING,EF_HOME_DEBOUNCE};
+    for(unsigned i=0;i<sizeof phases/sizeof phases[0];i++) {
+        ef.phase=phases[i];ef.result=MOTION_BUSY;ef.start_ms=UINT32_MAX-5;
+        ef.config.move_timeout_ms=10;ef.config.home_timeout_ms=12;
+        const uint32_t limit=ef.phase>=EF_HOME_SETUP?12:10;
+        uint32_t boundary=(uint32_t)(ef.start_ms+limit);ef.last_driver_check_ms=boundary-1;
+        validation_unchanged(&ef,boundary-1,MOTION_OK);
+        validation_unchanged(&ef,boundary,MOTION_TIMEOUT);
+        ef.result=MOTION_COMM;validation_unchanged(&ef,boundary,MOTION_COMM);
+    }
+    ef.enabled=false;ef.phase=EF_IDLE;ef.result=MOTION_NOT_CONFIGURED;
+    validation_unchanged(&ef,1000,MOTION_OK);
+}
 static void finish_burst(void) {test_tim1.CR1&=~TIM_CR1_CEN;test_tim1.SR|=TIM_FLAG_UPDATE;}
 static void absolute_half_step_repeat(SPI_HandleTypeDef *spi,TIM_HandleTypeDef *tim,ef_config_t c) {
     c.home_mm=40;c.steps_per_mm=1;
@@ -416,6 +453,7 @@ int main(void) {
     cal.zero_joint_rev=1000000;cal.min_joint_rev=999999.75f;cal.max_joint_rev=1000000.25f;
     assert(as5048a_configure(&sensor,&cal)==MOTION_NOT_CONFIGURED&&!sensor.mapped_valid&&!sensor.calibration.valid);
     assert(as5048a_sample(&sensor,114)==MOTION_OK&&!sensor.mapped_valid);
+    test_active_validation();
     canonical_z_history(&spi3,&tim,c);
     absolute_half_step_repeat(&spi3,&tim,c);
     puts("Z/TMC/AS5048A tests passed (synthetic HAL only; no hardware verification)");

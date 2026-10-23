@@ -60,6 +60,9 @@ motion_result_t end_effector_prepare_driver(EndEffector_t *);
 motion_result_t end_effector_preflight(const EndEffector_t *, float absolute_mm);
 motion_result_t end_effector_start_z(EndEffector_t *, float absolute_mm, uint32_t now_ms);
 motion_result_t end_effector_home(EndEffector_t *, uint32_t now_ms);
+/* Read-only validation of faults already actionable by tick/supervision.
+ * OK is neither physical completion nor authorization to command an output. */
+motion_result_t end_effector_validate_active(const EndEffector_t *, uint32_t now_ms);
 motion_result_t end_effector_tick(EndEffector_t *, uint32_t now_ms);
 /* Foreground SPI job, scheduled separately from fast pulse/homing supervision. */
 motion_result_t end_effector_service_driver(EndEffector_t *, uint32_t now_ms);

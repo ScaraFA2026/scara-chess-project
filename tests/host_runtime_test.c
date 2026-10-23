@@ -15,7 +15,7 @@ static uint32_t fake_now;
 static unsigned actuator_calls, stop_calls, oled_mask_seen, rotary_start_calls, prepare_calls;
 static QDDJoint_t joints[2]; static EndEffector_t effector;
 static moteus_motor_t motors[2];
-static motion_result_t active_validation_result[2];
+static motion_result_t active_validation_result[2],ef_validation_result;
 static bool rx_pending;
 static uint8_t rx_packet[64];
 static uint32_t bus_off, service_delay_ms;
@@ -68,6 +68,9 @@ motion_result_t qdd_validate_active(const QDDJoint_t*j,uint32_t n){
 uint32_t qdd_feedback_age(const QDDJoint_t*j,uint32_t n){(void)n;return j?1:UINT32_MAX;}
 motion_result_t qdd_status(const QDDJoint_t*j,uint32_t n){(void)n;if(!j)return MOTION_NOT_CONFIGURED;return j->is_busy?MOTION_BUSY:j->fault;}
 motion_result_t qdd_start(QDDJoint_t*j,float x,uint32_t n){(void)x;(void)n;++actuator_calls;j->is_busy=true;j->holding=true;return MOTION_OK;}
+motion_result_t end_effector_validate_active(const EndEffector_t*e,uint32_t n){
+    (void)n;assert(e==&effector);return ef_validation_result;
+}
 motion_result_t end_effector_probe(EndEffector_t*e){(void)e;return MOTION_OK;}
 motion_result_t end_effector_prepare_driver(EndEffector_t*e){++prepare_calls;e->driver_ready=true;return MOTION_OK;}
 motion_result_t end_effector_home(EndEffector_t*e,uint32_t n){(void)n;++actuator_calls;e->position_valid=false;e->result=MOTION_BUSY;return MOTION_OK;}
@@ -85,7 +88,7 @@ static hp_reply_t issue(hp_opcode_t op,uint32_t id,uint32_t arg) {
 static void fixture(void) {
     memset(&arm,0,sizeof(arm));memset(joints,0,sizeof(joints));memset(&effector,0,sizeof(effector));
     memset(motors,0,sizeof(motors));
-    memset(active_validation_result,0,sizeof(active_validation_result));
+    memset(active_validation_result,0,sizeof(active_validation_result));ef_validation_result=MOTION_OK;
     memset(&displays,0,sizeof(displays));memset((void*)&app_diagnostics,0,sizeof(app_diagnostics));
     armed=false;ready=false;stage=selected=active_axis=stop_mask=stop_started=0;active_op=0;
     tx_head=tx_count=0;actuator_calls=stop_calls=oled_mask_seen=rotary_start_calls=prepare_calls=0;fake_now=100;
@@ -193,7 +196,7 @@ int main(void) {
     r=issue(HP_ARM,6,50);assert(r.result==MOTION_TIMEOUT&&!armed);
     fixture();joints[0].holding=true;
     r=issue(HP_STOP,2,0);assert(r.phase==HP_ACCEPTED&&!armed);
-    selected=COMPONENT_QDD0|COMPONENT_HOST;active_validation_result[0]=MOTION_INVALID;
+    selected=COMPONENT_QDD0|COMPONENT_Z|COMPONENT_HOST;active_validation_result[0]=MOTION_INVALID;ef_validation_result=MOTION_STALE;
     r=issue(HP_ARM,3,1000);assert(r.result==MOTION_BUSY&&!armed&&host.active_id==2);
     fixture();r=issue(HP_PREPARE_Z,2,0);assert(r.result==MOTION_NOT_CONFIGURED&&!prepare_calls);
     selected=COMPONENT_Z|COMPONENT_HOST;arm.selected=selected;
@@ -236,6 +239,25 @@ int main(void) {
         assert(!actuator_calls&&!prepare_calls&&stop_calls==1&&!(r.flags&1U));
         assert(effector.magnet_on==(i==6));
     }
+    // The Z validator protects every output/renewal even when no QDD is selected.
+    for(unsigned error=0;error<sizeof(validation_errors)/sizeof(validation_errors[0]);error++)
+    for(unsigned i=0;i<sizeof(actions)/sizeof(actions[0])+1;i++) {
+        fixture();selected=COMPONENT_Z|COMPONENT_MAGNET|COMPONENT_HOST;arm.selected=selected;stage=3;
+        arm.config.wiring_confirmed=arm.config.stop_plan_confirmed=true;
+        effector.driver_ready=true;effector.magnet_on=(i==6);
+        r=issue(HP_ARM,2,1000);assert(r.result==MOTION_OK);
+        ef_validation_result=validation_errors[error];
+        bool renew=i==sizeof(actions)/sizeof(actions[0]);
+        r=issue(renew?HP_ARM:actions[i],3,renew?1000:i==5?1:0);
+        assert(r.phase==HP_REJECTED&&r.result==validation_errors[error]&&!armed&&!host.active_id);
+        assert(!actuator_calls&&!prepare_calls&&stop_calls==1&&!(r.flags&1U));
+        assert(effector.magnet_on==(i==6));
+    }
+    fixture();selected=COMPONENT_MAGNET|COMPONENT_HOST;stage=2;
+    arm.config.wiring_confirmed=arm.config.stop_plan_confirmed=true;
+    ef_validation_result=MOTION_STALE; /* Unselected Z does not gate this diagnostic. */
+    r=issue(HP_ARM,2,1000);assert(r.result==MOTION_OK);
+    r=issue(HP_MAGNET,3,1);assert(r.result==MOTION_OK&&actuator_calls==1&&effector.magnet_on);
     // Long driver preparation must not starve an already outstanding QDD stop.
     for(unsigned axis=0;axis<2;++axis)for(unsigned state=0;state<3;++state){
         fixture();selected=COMPONENT_Z|COMPONENT_QDD0|COMPONENT_QDD1|COMPONENT_HOST;arm.selected=selected;
