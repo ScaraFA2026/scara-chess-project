@@ -5,15 +5,6 @@
 
 #define BUTTON_DEBOUNCE_MS 20U
 
-typedef struct {
-    GPIO_TypeDef *port;
-    uint16_t pin;
-    const char *message;
-    GPIO_PinState last_sample;
-    GPIO_PinState stable_state;
-    uint32_t changed_at_ms;
-} ButtonTest;
-
 static ButtonTest buttons[] = {
     {
         .port = BUTTON1_GPIO_Port,

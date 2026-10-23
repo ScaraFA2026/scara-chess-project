@@ -1,6 +1,28 @@
 #ifndef PCB_BUTTON_TEST_H
 #define PCB_BUTTON_TEST_H
 
+#include "stm32g4xx_hal.h"
+
+typedef struct {
+    /* GPIO port connected to the button, such as GPIOB. */
+    GPIO_TypeDef *port;
+
+    /* GPIO pin mask identifying the button input within that port. */
+    uint16_t pin;
+
+    /* Serial message printed once when a debounced press is detected. */
+    const char *message;
+
+    /* Most recent raw pin reading. A change restarts the debounce timer. */
+    GPIO_PinState last_sample;
+
+    /* Last debounced state: HIGH means released and LOW means pressed. */
+    GPIO_PinState stable_state;
+
+    /* HAL tick in milliseconds when the raw reading last changed. */
+    uint32_t changed_at_ms;
+} ButtonTest;
+
 /**
  * @ brief : Poll both active-low buttons and print once per debounced press.
  *           Call every 20 ms after GPIO and serial initialization. Connect
