@@ -33,20 +33,15 @@ static motion_result_t seq_preflight(void *u, const float t[6], float clearance)
     /* Validate every future segment and its quantized endpoint before pickup.
      * Current->target checks alone miss a long pickup->clearance return. */
     const float path[] = {clearance, t[2], clearance, t[5], clearance};
-    float from = s->ef->absolute_height;
-    const ef_config_t *c = &s->ef->config;
-    const uint32_t period = c->timer_tick_hz / c->pulse_hz;
+    int64_t from = s->ef->position_steps;
     for (unsigned i = 0; i < 5; ++i) {
-        uint32_t pulses;
-        if (!ef_distance_to_steps(path[i] - from, c->steps_per_mm, &pulses))
-            return MOTION_INVALID;
-        from += copysignf((float)pulses / c->steps_per_mm, path[i] - from);
-        if (!isfinite(from) || from < c->min_mm || from > c->max_mm)
-            return MOTION_INVALID;
-        if ((i == 0 || i == 2 || i == 4) && from < clearance)
-            return MOTION_INVALID;
-        double duration = (double)pulses * period * 1000.0 / c->timer_tick_hz;
-        if (duration + 2.0 >= c->move_timeout_ms)
+        ef_z_plan_t plan;
+        r = ef_plan_z(&s->ef->config, from, path[i], &plan);
+        if (r != MOTION_OK)
+            return r;
+        from = plan.target_steps;
+        if ((i == 0 || i == 2 || i == 4) &&
+            !ef_steps_reach_height(&s->ef->config, from, clearance))
             return MOTION_INVALID;
     }
     return MOTION_OK;
@@ -145,9 +140,9 @@ bool scara_clearance(Scara_t *s, float h) {
     /* The estimated height must actually reach clearance; never round a short
      * pulse move upward into success. Independent physical verification required. */
     return s->ef && s->ef->configured && s->ef->driver_ready && s->ef->position_valid && s->ef->phase == EF_IDLE &&
-           s->ef->result == MOTION_OK && isfinite(h) && isfinite(s->ef->absolute_height) &&
+           s->ef->result == MOTION_OK && isfinite(h) &&
            (uint32_t)(HAL_GetTick() - s->ef->last_driver_check_ms) <= EF_DRIVER_MAX_AGE_MS &&
-           s->ef->absolute_height >= h;
+           ef_steps_reach_height(&s->ef->config, s->ef->position_steps, h);
 }
 motion_result_t scara_status(Scara_t *s, uint32_t now) {
     if (s->fault != MOTION_OK)

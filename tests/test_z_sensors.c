@@ -71,6 +71,78 @@ static void advance(EndEffector_t *ef,uint32_t now) {
     assert(spi_frames==frames); /* Fast pulse/homing tick must never perform bus I/O. */
 }
 static void finish_burst(void) {test_tim1.CR1&=~TIM_CR1_CEN;test_tim1.SR|=TIM_FLAG_UPDATE;}
+static void absolute_half_step_repeat(SPI_HandleTypeDef *spi,TIM_HandleTypeDef *tim,ef_config_t c) {
+    c.home_mm=40;c.steps_per_mm=1;
+    for(int direction=-1;direction<=1;direction+=2) {
+        EndEffector_t e={.spi_bus=spi,.htim=tim,.step_ch=TIM_CHANNEL_1};
+        memset(&test_tim1,0,sizeof(test_tim1));test_gpio.idr=0;tick_ms=2000000;
+        assert(end_effector_configure(&e,&c)==MOTION_OK);
+        assert(end_effector_prepare_driver(&e)==MOTION_OK);
+        assert(end_effector_home(&e,tick_ms)==MOTION_OK);
+        advance(&e,2000002);test_gpio.idr=J2_HALL_Pin;
+        advance(&e,2000003);advance(&e,2000008);test_gpio.idr=0;
+        const float target=c.home_mm+direction*.5f;
+        assert(end_effector_start_z(&e,target,2000008)==MOTION_OK);
+        advance(&e,2000010);finish_burst();advance(&e,2000011);
+        assert(e.position_steps==direction);
+        const uint32_t old_starts=starts,old_writes=writes;
+        for(unsigned repeat=0;repeat<8;repeat++) {
+            assert(end_effector_start_z(&e,target,2000011)==MOTION_OK);
+            assert(e.phase==EF_IDLE&&e.position_steps==direction);
+            assert(starts==old_starts&&writes==old_writes);
+        }
+    }
+}
+static void canonical_z_history(SPI_HandleTypeDef *spi,TIM_HandleTypeDef *tim,ef_config_t c) {
+    /* 64,000 one-step absolute targets used to accumulate float error. The
+     * return to home then commanded 31 steps beyond the lower software limit. */
+    for(unsigned reverse=0;reverse<2;reverse++) {
+        EndEffector_t e={.spi_bus=spi,.htim=tim,.step_ch=TIM_CHANNEL_1};
+        memset(&test_tim1,0,sizeof(test_tim1));test_gpio.idr=0;
+        registers[TMC2240_GSTAT]=registers[TMC2240_DRVSTATUS]=0;
+        registers[TMC2240_IOIN]=0x40000000;
+        c.home_mm=reverse?80:0;c.home_direction=reverse?1:-1;tick_ms=1000000;
+        assert(end_effector_configure(&e,&c)==MOTION_OK);
+        assert(end_effector_prepare_driver(&e)==MOTION_OK);
+        assert(end_effector_home(&e,tick_ms)==MOTION_OK);
+        advance(&e,1000002);test_gpio.idr=J2_HALL_Pin;
+        advance(&e,1000003);advance(&e,1000008);test_gpio.idr=0;
+        assert(e.position_valid&&e.position_steps==0);
+        uint32_t now=1000008;
+        for(int64_t n=1;n<=64000;n++) {
+            float target=reverse?80-(float)n/800:(float)n/800;
+            assert(end_effector_start_z(&e,target,now)==MOTION_OK);
+            assert(e.pulses==1&&e.position_steps==(reverse?1-n:n-1));
+            advance(&e,now+2);assert(e.position_steps==(reverse?1-n:n-1));
+            finish_burst();advance(&e,now+3);
+            assert(e.result==MOTION_OK&&e.position_steps==(reverse?-n:n));
+            assert(fabs((double)e.absolute_height-((double)c.home_mm+(double)e.position_steps/800))<0.00001);
+            now+=3;(void)end_effector_service_driver(&e,now);
+        }
+        /* Display rounding/corruption must never become motion state. */
+        e.absolute_height=INFINITY;
+        assert(end_effector_start_z(&e,c.home_mm,now)==MOTION_OK&&e.pulses==64000);
+        assert(e.pending_steps==0&&e.position_steps==(reverse?-64000:64000));
+        advance(&e,now+2);
+        for(uint32_t dt=10;dt<64002;dt+=10) {
+            advance(&e,now+dt);(void)end_effector_service_driver(&e,now+dt);
+            assert(e.phase==EF_MOVING);
+        }
+        finish_burst();advance(&e,now+64002);
+        assert(e.result==MOTION_OK&&e.position_steps==0&&e.absolute_height==c.home_mm);
+    }
+    /* Exact-integer range and narrowing boundaries, independent of mechanics. */
+    ef_z_plan_t plan;c.min_mm=-1;c.max_mm=1;c.home_mm=0;c.steps_per_mm=0x1p52f;
+    assert(ef_position_config_valid(&c));
+    assert(ef_plan_z(&c,INT64_C(4503599627370495),1,&plan)==MOTION_OK&&plan.pulses==1);
+    assert(plan.target_steps==INT64_C(4503599627370496));
+    assert(ef_plan_z(&c,-INT64_C(4503599627370495),-1,&plan)==MOTION_OK&&plan.pulses==1);
+    assert(plan.target_steps==-INT64_C(4503599627370496));
+    assert(ef_plan_z(&c,INT64_MAX,0,&plan)==MOTION_INVALID);
+    assert(ef_plan_z(&c,INT64_MIN,0,&plan)==MOTION_INVALID);
+    c.steps_per_mm=0x1p53f;assert(!ef_position_config_valid(&c));
+    assert(ef_plan_z(&c,0,0,&plan)==MOTION_INVALID);
+}
 int main(void) {
     SPI_HandleTypeDef spi3={.Init={8,1,1,0}},spi2={.Init={16,0,1,0}};
     TIM_HandleTypeDef tim={.Instance=TIM1,.Init={.Prescaler=169}};
@@ -144,7 +216,7 @@ int main(void) {
     assert(end_effector_start_z(&boundary,64,14)==MOTION_OK);
     advance(&boundary,16);assert(test_tim1.RCR==65535);
     finish_burst();advance(&boundary,17);assert(boundary.absolute_height==64);
-    boundary.absolute_height=0;
+    boundary.absolute_height=0;boundary.position_steps=0;
     assert(end_effector_start_z(&boundary,1.0f/1024,17)==MOTION_OK);
     advance(&boundary,19);assert(test_tim1.RCR==0);
     finish_burst();advance(&boundary,20);assert(boundary.absolute_height==1.0f/1024);
@@ -344,5 +416,7 @@ int main(void) {
     cal.zero_joint_rev=1000000;cal.min_joint_rev=999999.75f;cal.max_joint_rev=1000000.25f;
     assert(as5048a_configure(&sensor,&cal)==MOTION_NOT_CONFIGURED&&!sensor.mapped_valid&&!sensor.calibration.valid);
     assert(as5048a_sample(&sensor,114)==MOTION_OK&&!sensor.mapped_valid);
+    canonical_z_history(&spi3,&tim,c);
+    absolute_half_step_repeat(&spi3,&tim,c);
     puts("Z/TMC/AS5048A tests passed (synthetic HAL only; no hardware verification)");
 }

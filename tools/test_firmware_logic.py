@@ -23,9 +23,9 @@ def main():
         ('qdd', ['-include', 'tests/moteus_test_hal.h', '-I'+core+'/Inc', '-I'+drivers+'/moteus_stm32'],
          ['tests/test_qdd.c', core+'/Src/qdd_joint.c', drivers+'/moteus_stm32/moteus.c', drivers+'/moteus_stm32/moteus_protocol.c']),
         ('z_sensors', ['-Itests/z_sensor_stubs', '-I'+core+'/Inc', '-I'+drivers+'/tmc2240_stm32/Inc'],
-         ['tests/test_z_sensors.c', core+'/Src/end_effector.c', core+'/Src/as5048a.c', core+'/Src/tmc2240_port.c']),
+         ['tests/test_z_sensors.c', core+'/Src/end_effector.c', core+'/Src/z_motion_plan.c', core+'/Src/as5048a.c', core+'/Src/tmc2240_port.c']),
         ('sequence', ['-I'+core+'/Inc'], ['tests/test_sequence.c', core+'/Src/scara_fsm.c']),
-        ('scara', ['-Itests/runtime_stubs', '-I'+core+'/Inc', '-I'+drivers+'/moteus_stm32'], ['tests/test_scara.c', core+'/Src/scara_fsm.c']),
+        ('scara', ['-Itests/runtime_stubs', '-I'+core+'/Inc', '-I'+drivers+'/moteus_stm32'], ['tests/test_scara.c', core+'/Src/scara_fsm.c', core+'/Src/z_motion_plan.c']),
         ('oled', ['-Itests/oled_stubs', '-I'+drivers+'/oled/include', '-I'+drivers+'/oled/u8g2',
                   '-DU8X8_WITH_USER_PTR=', '-DU8G2_16BIT='],
          ['tests/test_oled.c', 'tests/oled_stubs/unused_u8g2_helpers.c', drivers+'/oled/src/oled.c'] +

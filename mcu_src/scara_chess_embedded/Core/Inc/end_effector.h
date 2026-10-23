@@ -30,13 +30,28 @@ typedef struct __EndEffector {
     bool configured, driver_ready, position_valid, enabled;
     bool magnet_configured, magnet_on;
     GPIO_PinState magnet_active_level;
-    /* Estimated from emitted pulses; this is not an independent position measurement. */
+    /* Estimated pulse position relative to the last successful home;
+     * this is not an independent physical position measurement. */
+    int64_t position_steps, pending_steps;
+    /* Rounded telemetry only; never use this cache for motion/clearance decisions. */
     float absolute_height, pending_height;
     uint32_t pulses, start_ms, setup_ms, hall_since_ms, last_driver_check_ms;
     uint32_t driver_status;
     ef_phase_t phase;
     motion_result_t result;
 } EndEffector_t;
+
+/* Pure shared arithmetic for execution and hypothetical sequence preflight. */
+typedef struct {
+    int64_t target_steps;
+    uint32_t pulses;
+    bool positive;
+    double achieved_mm;
+} ef_z_plan_t;
+bool ef_position_config_valid(const ef_config_t *);
+double ef_height_from_steps(const ef_config_t *, int64_t steps);
+bool ef_steps_reach_height(const ef_config_t *, int64_t steps, float height_mm);
+motion_result_t ef_plan_z(const ef_config_t *, int64_t from_steps, float target_mm, ef_z_plan_t *);
 
 EndEffector_t *end_effector_init(SPI_HandleTypeDef *, TIM_HandleTypeDef *, uint32_t);
 motion_result_t end_effector_configure(EndEffector_t *, const ef_config_t *);
