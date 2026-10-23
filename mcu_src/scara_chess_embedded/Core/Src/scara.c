@@ -76,7 +76,11 @@ void scara_init(Scara_t *s, const board_config_t *c) {
         if (c->motor_id[i] && c->motor_id[i] <= 127 && c->motor_id[i] != BOARD_RESERVED_MOTEUS_ID &&
             (i == 0 || c->motor_id[i] != c->motor_id[0])) {
             s->joint[i] = qdd_joint_init(&hfdcan1, c->motor_id[i], GPIOC, cs[i], hall[i], hp[i], 0);
-            if (s->joint[i] && c->wiring_confirmed && c->stop_plan_confirmed)
+            /* qdd_tick precedes the encoder job, whose earliest next sample is
+             * SCARA_ENCODER_POLL_MS later. This strict lower bound is necessary,
+             * not proof of sufficient margin for transfer/scheduling delays. */
+            if (s->joint[i] && c->wiring_confirmed && c->stop_plan_confirmed &&
+                c->joint[i].feedback_timeout_ms > SCARA_ENCODER_POLL_MS)
                 (void)qdd_configure(s->joint[i], &c->joint[i]);
         }
         as5048a_init(&s->encoder[i], &hspi2, GPIOC, cs[i]);
