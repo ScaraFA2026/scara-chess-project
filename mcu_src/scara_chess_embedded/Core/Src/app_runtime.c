@@ -533,7 +533,8 @@ static void supervise(uint32_t now) {
                     (j->motor && (j->motor->last_error != MOTEUS_OK ||
                                   (j->motor->result.valid_fields & MOTEUS_FEEDBACK_REQUIRED) !=
                                       MOTEUS_FEEDBACK_REQUIRED ||
-                                  j->motor->result.fault || j->motor->result.mode != expected ||
+                                  qdd_controller_faulted(j->motor->result.mode, j->motor->result.fault) ||
+                                  j->motor->result.mode != expected ||
                                   !isfinite(j->motor->result.velocity) ||
                                   fabs((double)j->motor->result.velocity) * 6.28318530718 /
                                           j->config.motor_rev_per_joint_rev >

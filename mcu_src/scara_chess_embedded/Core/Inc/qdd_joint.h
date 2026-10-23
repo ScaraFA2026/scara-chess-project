@@ -8,6 +8,14 @@
  * revolutions; do not apply the QDD internal gearbox ratio a second time. */
 typedef enum { QDD_STOP_UNSET, QDD_STOP_COAST, QDD_STOP_BRAKE,
                QDD_STOP_HOLD } qdd_stop_policy_t;
+/* Application status policy: the torque cap sent by send_target may be active
+ * in POSITION. Other limiting indications remain rejected pending review. */
+static inline bool qdd_controller_faulted(uint8_t mode, uint8_t status)
+{
+    const uint8_t commanded_torque_limit = 102;
+    return mode == MOTEUS_MODE_FAULT || mode == MOTEUS_MODE_TIMEOUT ||
+        (status != 0 && (mode != MOTEUS_MODE_POSITION || status != commanded_torque_limit));
+}
 typedef struct {
     bool confirmed;
     float motor_rev_per_joint_rev, motor_zero_rev;

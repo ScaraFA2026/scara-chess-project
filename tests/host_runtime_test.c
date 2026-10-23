@@ -270,6 +270,19 @@ int main(void) {
         r=issue(HP_MOVE_Z,3,0);assert(r.phase==HP_COMPLETE&&r.result==MOTION_TIMEOUT);
         assert(app_diagnostics.loop_overruns==1);
     }
+    // Commanded torque limiting is compatible with HOLD, but measured motion
+    // and unrelated limiting/fault status still prevent STOP completion.
+    fixture();joints[0].holding=true;joints[0].config.stop_policy=QDD_STOP_HOLD;
+    r=issue(HP_STOP,2,0);assert(r.phase==HP_ACCEPTED);
+    joints[0].stop_acknowledged=true;motors[0].result.mode=MOTEUS_MODE_POSITION;
+    motors[0].result.fault=102;joints[0].output_velocity_rad_s=.1f;
+    supervise(fake_now);assert(host.active_id==2);
+    joints[0].output_velocity_rad_s=0;motors[0].result.velocity=.1f;
+    supervise(fake_now);assert(host.active_id==2);
+    motors[0].result.velocity=0;motors[0].result.fault=100;
+    supervise(fake_now);assert(host.active_id==2);
+    motors[0].result.fault=102;supervise(fake_now);assert(!host.active_id);
+    r=issue(HP_STOP,2,0);assert(r.phase==HP_COMPLETE&&r.result==MOTION_OK);
     printf("runtime %s: selection, telemetry, CAN fault ordering, lease/STOP and timing passed\n",APP_DIAGNOSTIC?"diagnostic":"production");
     return 0;
 }
