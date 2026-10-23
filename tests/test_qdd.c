@@ -644,17 +644,24 @@ static void test_active_fault_validation(void)
 }
 static void test_idle_hold_drift_validation(void)
 {
-    FDCAN_HandleTypeDef bus={0};QDDJoint_t *j=active(&bus,QDD_STOP_COAST,0);
-    for(unsigned now=110;now<=130;now+=10)receive(j,now,MOTEUS_MODE_POSITION,0,0);
-    assert(j->holding&&j->calibrated&&!j->is_busy);
-    readonly_check(j,130,MOTION_OK,MOTION_OK);
-    /* Preserve existing fresh-CAN drift sampling semantics exactly. */
-    qdd_set_output_feedback(j,.01f,131,true);
-    readonly_check(j,131,MOTION_OK,MOTION_OK);qdd_tick(j,131);assert(j->fault==MOTION_OK);
-    publish(j,132,MOTEUS_MODE_POSITION,.01f,0);qdd_set_output_feedback(j,.01f,132,true);
-    readonly_check(j,132,MOTION_DEVICE_FAULT,MOTION_DEVICE_FAULT);
-    qdd_tick(j,132);assert(j->fault==MOTION_DEVICE_FAULT&&!j->is_busy);
-    stopped_cleanup(j,133);
+    FDCAN_HandleTypeDef bus={0};
+    for(int direction=-1;direction<=1;direction+=2) {
+        QDDJoint_t *j=active(&bus,QDD_STOP_COAST,0);
+        for(unsigned now=110;now<=130;now+=10)receive(j,now,MOTEUS_MODE_POSITION,0,0);
+        assert(j->holding&&j->calibrated&&!j->is_busy);
+        readonly_check(j,130,MOTION_OK,MOTION_OK);
+        /* An encoder job can finish after tick consumed the CAN sample.
+         * Benign skew within target tolerance stays valid; either direction
+         * outside tolerance must reject before waiting for another CAN frame. */
+        qdd_set_output_feedback(j,direction*.0004f,131,true);
+        assert(j->motor->rx_count==j->consumed_rx);
+        readonly_check(j,131,MOTION_OK,MOTION_OK);qdd_tick(j,131);assert(j->fault==MOTION_OK);
+        qdd_set_output_feedback(j,direction*.01f,132,true);
+        assert(j->motor->rx_count==j->consumed_rx);
+        readonly_check(j,132,MOTION_DEVICE_FAULT,MOTION_DEVICE_FAULT);
+        qdd_tick(j,132);assert(j->fault==MOTION_DEVICE_FAULT&&!j->is_busy);
+        stopped_cleanup(j,133);
+    }
 }
 static void test_idle_hold_freshness_boundary(void)
 {
