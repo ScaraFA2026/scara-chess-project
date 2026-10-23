@@ -58,6 +58,9 @@ static bool configure(unsigned id)
     if (tmc2240_fieldRead(id, TMC2240_GLOBALSCALER_FIELD) != STEPPER_TEST_GLOBALSCALER ||
         tmc2240_fieldRead(id, TMC2240_MRES_FIELD) != 4 ||
         !stepper_test_spi_ok(id)) return false;
+    /* Reset, register-reset and undervoltage flags are set at normal power-up.
+     * Clear once after setup; later assertions are treated as real failures. */
+    tmc2240_writeRegister(id, TMC2240_GSTAT, 0x1f);
     TIM_OC_InitTypeDef pwm = {0};
     pwm.OCMode = TIM_OCMODE_PWM2;
     pwm.Pulse = 1000;
@@ -107,7 +110,7 @@ void stepper_test_run(void)
             diagnostics_at = now;
             uint32_t status = tmc2240_readRegister(active, TMC2240_GSTAT);
             if (!stepper_test_spi_ok(active) ||
-                (status & (TMC2240_DRV_ERR_MASK | TMC2240_UV_CP_MASK | TMC2240_VM_UVLO_MASK))) {
+                (status & 0x1f)) {
                 fail("driver fault or SPI failure");
                 return;
             }
