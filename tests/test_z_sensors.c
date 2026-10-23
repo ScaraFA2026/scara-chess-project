@@ -19,6 +19,8 @@ static uint32_t gstat_on_config_write, drvstatus_after_clear;
 static uint32_t registers[128];
 static uint8_t pending_tmc;
 static uint16_t pending_as, as_angle=8192, as_diag=0x100;
+static uint16_t as_error_latch, pending_as_errors;
+static bool pending_as_ef, corrupt_as_clear;
 static bool corrupt_as;
 uint32_t HAL_RCC_GetPCLK2Freq(void) {return 170000000;}
 uint32_t HAL_GetTick(void) {return tick_ms;}
@@ -48,9 +50,14 @@ HAL_StatusTypeDef HAL_SPI_TransmitReceive(SPI_HandleTypeDef *s,uint8_t *tx,uint8
         rx[0]=0;rx[1]=value>>24;rx[2]=value>>16;rx[3]=value>>8;rx[4]=value;
     } else {
         assert(n==1);
-        uint16_t out=pending_as==0x3fff?as_angle:pending_as==0x3ffd?as_diag:0;
-        out=parity_word(out); if(corrupt_as) out^=0x8000;
+        uint16_t out=pending_as==0x3fff?as_angle:pending_as==0x3ffd?as_diag:
+                     pending_as==1?pending_as_errors:0;
+        if(pending_as_ef) out|=0x4000;
+        out=parity_word(out); if(corrupt_as||(corrupt_as_clear&&pending_as==1)) out^=0x8000;
         pending_as=(*(uint16_t *)tx)&0x3fff;
+        pending_as_ef=as_error_latch!=0;pending_as_errors=as_error_latch;
+        /* The clear-error response retains EF; the following response clears it. */
+        if(pending_as==1) as_error_latch=0;
         *(uint16_t *)rx=out;
     }
     return HAL_OK;
@@ -301,8 +308,23 @@ int main(void) {
     as_diag=0x300;assert(as5048a_sample(&sensor,104)==MOTION_DEVICE_FAULT);
     as_diag=0x100;as_angle=0x4000;assert(as5048a_sample(&sensor,105)==MOTION_DEVICE_FAULT);
     spi_failure=1;assert(as5048a_sample(&sensor,106)==MOTION_COMM);spi_failure=0;
-    as_angle=100;assert(as5048a_sample(&sensor,107)==MOTION_OK&&sensor.valid);
-    spi2.Init.CLKPolarity=1;assert(as5048a_sample(&sensor,108)==MOTION_NOT_CONFIGURED);
+    as_angle=8192;
+    const uint32_t sample_before_error=sensor.sample_ms,sequence_before_error=sensor.sequence;
+    as_error_latch=4;
+    assert(as5048a_sample(&sensor,107)==MOTION_DEVICE_FAULT);
+    assert(sensor.error_flags==4&&!sensor.valid&&!sensor.mapped_valid&&as_error_latch==0);
+    assert(sensor.sample_ms==sample_before_error&&sensor.sequence==sequence_before_error);
+    assert(as5048a_sample(&sensor,108)==MOTION_OK&&sensor.valid&&sensor.error_flags==4);
+    /* A bad clear-error reply must not overwrite the last trustworthy cause. */
+    as_error_latch=2;corrupt_as_clear=true;
+    assert(as5048a_sample(&sensor,109)==MOTION_DEVICE_FAULT&&!sensor.valid&&sensor.error_flags==4);
+    corrupt_as_clear=false;
+    assert(as5048a_sample(&sensor,110)==MOTION_OK);
+    as_error_latch=1;spi_fail_at=spi_frames+4;
+    assert(as5048a_sample(&sensor,111)==MOTION_DEVICE_FAULT&&!sensor.valid&&sensor.error_flags==4);
+    spi_fail_at=0;
+    as_angle=100;assert(as5048a_sample(&sensor,112)==MOTION_OK&&sensor.valid);
+    spi2.Init.CLKPolarity=1;assert(as5048a_sample(&sensor,113)==MOTION_NOT_CONFIGURED);
     spi2.Init.CLKPolarity=SPI_POLARITY_LOW;
     cal=(as5048a_calibration_t){.valid=true,.zero_raw=4000,.direction=1,.zero_joint_rev=0,
         .min_joint_rev=-.49f,.max_joint_rev=.49f,.lut_count=2};
@@ -321,6 +343,6 @@ int main(void) {
     assert(as5048a_configure(&sensor,&cal)==MOTION_OK);
     cal.zero_joint_rev=1000000;cal.min_joint_rev=999999.75f;cal.max_joint_rev=1000000.25f;
     assert(as5048a_configure(&sensor,&cal)==MOTION_NOT_CONFIGURED&&!sensor.mapped_valid&&!sensor.calibration.valid);
-    assert(as5048a_sample(&sensor,109)==MOTION_OK&&!sensor.mapped_valid);
+    assert(as5048a_sample(&sensor,114)==MOTION_OK&&!sensor.mapped_valid);
     puts("Z/TMC/AS5048A tests passed (synthetic HAL only; no hardware verification)");
 }
