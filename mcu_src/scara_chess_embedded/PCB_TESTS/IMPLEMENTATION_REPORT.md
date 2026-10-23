@@ -128,3 +128,24 @@ file is left unchanged. The test implements its own small sequence in PCB_TESTS.
 
 References: https://www.st.com/resource/en/user_manual/dm00556337-stm32g4-nucleo64-boards-mb1367-stmicroelectronics.pdf
 and https://www.analog.com/media/en/technical-documentation/data-sheets/tmc2240_datasheet.pdf
+
+## Electromagnet / Adafruit 5648 MOSFET
+
+MAGNET_COMPONENT_TEST defaults to 0 and is not automatically included by the
+comprehensive flag. The test holds PB12 LOW, waits one second, drives HIGH for
+100 ms, and returns LOW once per reset. SysTick enforces the off deadline even
+if foreground printing or a blocking CAN transaction takes longer. Expected
+serial output: armed, ON, then OFF/pulse complete. This verifies the commanded
+GPIO sequence; there is no current or magnetic-field feedback for this output.
+
+The selected Adafruit 5648 module accepts 3.3 V control, switches a 3–30 V load,
+and includes a flyback diode. Adafruit specifies 1.5 A continuous / 3 A peak.
+The actual electromagnet remains unspecified: its supply, current, and permissible
+energizing time must be checked before attaching it. The 100 ms test pulse is a
+software test setting, not a verified load rating. Start with the module indicator
+or a suitable dummy load. No additional driver library is necessary.
+
+Reference: https://www.adafruit.com/product/5648
+
+Host simulation passed single-pulse behavior, the 100 ms tick deadline, tick
+wraparound and shutdown without foreground polling. ARM compilation also passed.

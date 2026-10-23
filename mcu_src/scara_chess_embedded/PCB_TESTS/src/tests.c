@@ -1,6 +1,7 @@
 #include "tests.h"
 #include "qdd_test.h"
 #include "stepper_test.h"
+#include "magnet_test.h"
 
 #if HALL_COMPONENT_TEST || COMPREHENSIVE_TEST
 #include "hall_test.h"
@@ -29,6 +30,9 @@
 
 void pcb_tests_init(void)
 {
+#if MAGNET_COMPONENT_TEST
+    magnet_test_init();
+#endif
     /* SPI3 is shared: every device must be deselected before any transaction. */
     HAL_GPIO_WritePin(GPIOC, CS_J2_SETUP_Pin | CS_SCREEN1_Pin, GPIO_PIN_SET);
     HAL_GPIO_WritePin(GPIOA, STEP_EF_CS_Pin | CS_SCREEN2_Pin | CS_SCREEN3_Pin, GPIO_PIN_SET);
@@ -64,6 +68,9 @@ void pcb_tests_init(void)
 
 void pcb_tests_run(void)
 {
+#if MAGNET_COMPONENT_TEST
+    magnet_test_run();
+#endif
 #if STEPPER_J2_COMPONENT_TEST || STEPPER_EF_COMPONENT_TEST || COMPREHENSIVE_TEST
     stepper_test_run();
 #endif
@@ -90,6 +97,9 @@ void pcb_tests_run(void)
 
 void pcb_tests_tick(void)
 {
+#if MAGNET_COMPONENT_TEST
+    magnet_test_tick();
+#endif
 #if ROTARY_COMPONENT_TEST || COMPREHENSIVE_TEST
     rotary_test_tick();
 #endif

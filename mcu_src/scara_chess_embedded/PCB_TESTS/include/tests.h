@@ -37,6 +37,11 @@
 #define COMPREHENSIVE_TEST 0
 #endif
 
+#ifndef MAGNET_COMPONENT_TEST
+/* Deferred hardware: comprehensive mode does not automatically enable this. */
+#define MAGNET_COMPONENT_TEST 0
+#endif
+
 #ifndef STEPPER_J2_COMPONENT_TEST
 #define STEPPER_J2_COMPONENT_TEST 0
 #endif
