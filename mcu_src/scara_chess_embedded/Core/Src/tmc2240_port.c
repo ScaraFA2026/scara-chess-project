@@ -21,7 +21,8 @@ static bool exchange(uint8_t data[5]) {
         return false;
     }
     HAL_GPIO_WritePin(CS_J2_SETUP_GPIO_Port, CS_J2_SETUP_Pin, GPIO_PIN_RESET);
-    last_error = HAL_SPI_TransmitReceive(bus, data, rx, 5, 1);
+    /* Include one tick of quantization margin for HAL's millisecond timeout. */
+    last_error = HAL_SPI_TransmitReceive(bus, data, rx, 5, 2);
     HAL_GPIO_WritePin(CS_J2_SETUP_GPIO_Port, CS_J2_SETUP_Pin, GPIO_PIN_SET);
     /* >1 us CS high at the supported 170 MHz CPU, including the direct GPIO write. */
     for (volatile unsigned i = 0; i < 170; ++i) { __NOP(); }

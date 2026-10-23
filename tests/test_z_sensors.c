@@ -30,7 +30,7 @@ GPIO_PinState HAL_GPIO_ReadPin(GPIO_TypeDef *p,uint16_t n) {return p->idr&n?GPIO
 int HAL_SPI_GetState(SPI_HandleTypeDef *s) {(void)s;return HAL_SPI_STATE_READY;}
 static uint16_t parity_word(uint16_t n) {return as5048a_even_parity(n)?n:n|0x8000;}
 HAL_StatusTypeDef HAL_SPI_TransmitReceive(SPI_HandleTypeDef *s,uint8_t *tx,uint8_t *rx,uint16_t n,uint32_t timeout) {
-    assert(timeout == 1); spi_frames++;
+    assert(timeout == 2); spi_frames++;
     if (spi_failure || spi_frames == spi_fail_at) return HAL_TIMEOUT;
     if (s->Init.DataSize==SPI_DATASIZE_8BIT) {
         assert(n==5); uint32_t value=registers[pending_tmc];
