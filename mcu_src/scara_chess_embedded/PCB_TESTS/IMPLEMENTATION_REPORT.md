@@ -2,6 +2,166 @@
 
 All component tests require physical validation; host tests and compilation do not prove wiring.
 
+## Software verification completed
+
+Four complete Arm GNU compile/link builds produced ELF, HEX and BIN artifacts:
+
+| Build | Text bytes | Data bytes | BSS bytes |
+| --- | ---: | ---: | ---: |
+| Default LED test | 24,108 | 172 | 3,868 |
+| Comprehensive | 47,336 | 308 | 12,148 |
+| Blocking QDD only | 27,484 | 168 | 3,816 |
+| Deferred EF stepper + MOSFET | 27,024 | 172 | 4,484 |
+
+New PCB test sources pass -Wall -Wextra -Werror on the ARM compiler. Existing
+moteus diagnostic-parser code emits a signed/unsigned comparison warning in the
+full build; that unrelated code is unchanged. CubeIDE Debug/Release include paths
+and the .ioc pin inventory were checked, but the CubeIDE GUI build was not run.
+Pin-label comparison against cd00f27 confirms PB10 is the only added assignment.
+
+Host simulations used AddressSanitizer and UndefinedBehaviorSanitizer for input
+debounce/decoding, AS5048A protocol/fault cases, both QDD sequence modes, actual
+QDD limit bytes, TMC register/cache sequencing and counted pulses, magnet deadline,
+OLED partial transfers and NeoPixel encoding/scheduling. These harnesses ran
+locally with mocked hardware. They are not oscilloscope measurements or motor
+bench results. Details and limits of each check appear below.
+
+## Selection and expected results
+
+Edit the 0/1 flags in include/tests.h. Keep PCB_TEST_MODE=1. The checked-in
+default enables only LED_COMPONENT_TEST; pulling this branch does not enable
+motor or magnet actuation. Disable LED_COMPONENT_TEST when testing another
+component alone. These use #if, so setting a flag to 0 actually disables it.
+
+| Feature / flag | What it tests | Expected output / observation |
+| --- | --- | --- |
+| BUTTON_COMPONENT_TEST | PB0/PB1 active-low inputs, 20 ms debounce, rising press events in logical pressed state | Exactly one "Button 1 Pressed" or "Button 2 Pressed" per press; holding does not repeat; release is silent |
+| OLED_COMPONENT_TEST | Shared SPI3, reset/DC, three independent chip selects, drawing | Screen 1, Screen 2, Screen 3 on the corresponding displays; a serial labels-sent message |
+| LED_COMPONENT_TEST | PA1/TIM2_CH2 DMA, full 90-pixel RGB strip | All pixels cycle RED, GREEN, BLUE, WHITE, OFF once per second; serial LED color messages |
+| ROTARY_COMPONENT_TEST | PB6/PB7 quadrature and PB5 push switch | CW/CCW and signed count changes, approximately one count per detent; one "Rotary Button Pressed" per press |
+| AS5048A_COMPONENT_TEST | Two SPI2 devices on PC6/PC7 without requiring magnets | Each encoder prints "SPI PASS" and stored zero-register values; parity challenge/clear must succeed |
+| HALL_COMPONENT_TEST | PA4/PC3/PC2 digital Hall inputs and debounce | J0/J1/J2 initial state, then MAGNET DETECTED / RELEASED as a magnet is applied/removed |
+| QDD_COMPONENT_TEST | CAN IDs 1/2, stop acknowledgment, bounded movement and feedback | -1,+1,0 targets and feedback for each motor, reached messages, then both stopped/PASS |
+| QDD_BLOCKING_TEST | Same QDD sequence with a bounded blocking reply wait | Same physical/output sequence; main-loop calls can block up to 100 ms; incompatible with comprehensive mode |
+| STEPPER_J2_COMPONENT_TEST | PC8 SPI CS, PA6 EN, PC1 DIR, PC0 STEP | SPI PASS, 256 pulses at 500 Hz forward then reverse, driver disabled; observe motor rotation |
+| STEPPER_EF_COMPONENT_TEST | PA15 SPI CS, PB10 EN, PB2 DIR, PA7 STEP | Same stepper sequence on the rotation channel; opt-in even in comprehensive mode |
+| MAGNET_COMPONENT_TEST | PB12 control of Adafruit 5648 | One ON/OFF pulse after startup; verify indicator/output and eventual load response; opt-in |
+| COMPREHENSIVE_TEST | Shared-bus/interrupt operation and combined UI | Individual messages plus button toggles/LED color on all OLEDs and loop-duration statistics |
+
+Buttons, OLED labels and NeoPixel tests were implemented earlier in this sprint.
+The overnight work adds the remaining tests, shared status display and build/report
+support. Individual tests are selected by rebuilding; the firmware does not
+automatically step through operator-driven tests before entering comprehensive mode.
+
+## Build and flash workflow
+
+The project is configured for this PCB sprint in both CubeIDE Debug and Release.
+Import/refresh the project and **clean/rebuild** after pulling; do not flash an old
+tracked Debug binary. New include paths and PCB_TESTS/src are included. Four robot
+application sources are excluded because they contain unrelated errors or rely on
+the unfinished application. To return to application work later, restore those
+source inclusions and resolve the existing application errors before setting
+PCB_TEST_MODE=0.
+
+A reproducible command-line build is also available from the embedded project root:
+
+```sh
+python3 PCB_TESTS/build.py
+python3 PCB_TESTS/build.py --define LED_COMPONENT_TEST=0 --define BUTTON_COMPONENT_TEST=1
+python3 PCB_TESTS/build.py --define COMPREHENSIVE_TEST=1 --output PCB_TESTS/build-comprehensive
+```
+
+Arm GNU tools must be on PATH, or supply --cc with the full path to
+arm-none-eabi-gcc (arm-none-eabi-gcc.exe on Windows). Python 3 uses only its standard
+library. The script produces pcb_tests.elf, .hex, .bin, .map and build_config.json
+in the selected output directory. Flash the ELF/HEX with STM32CubeProgrammer or
+your normal ST-LINK workflow. It does not flash hardware automatically.
+Open the ST-LINK virtual COM port at **115200 baud, 8 data bits, no parity, 1 stop
+bit, no flow control**. All printf output uses that computer terminal.
+
+The standalone build intentionally excludes end_effector.c, scara.c, scara_fsm.c
+and qdd_joint.c. It reuses the startup, linker script, HAL, BSP and existing drivers.
+Build outputs are ignored under PCB_TESTS/build*. Nothing in generated Debug
+makefiles or binaries is rewritten or committed.
+
+## Changes outside PCB_TESTS
+
+Paths below are relative to mcu_src/scara_chess_embedded. This inventory covers
+the entire sprint since cd00f27, including the earlier OLED and NeoPixel work.
+
+| Path | Change and reason |
+| --- | --- |
+| .cproject | Include PCB tests and added driver headers in Debug/Release; complete missing Release driver paths; exclude the four robot application source files from this test build |
+| Core/Inc/main.h | Add STEP_EF_EN definitions for PB10 |
+| Core/Inc/stm32g4xx_it.h | Declare the NeoPixel DMA1 channel 2 IRQ handler (earlier LED feature) |
+| Core/Src/main.c | Select PCB startup/main-loop hook; establish 20 ms loop deadline; initialize LED timer/DMA; allocate one extended CAN filter; correct Hall inputs and DIR_J2 output; initialize both stepper enables disabled and configure PB10 |
+| Core/Src/stm32g4xx_hal_msp.c | NeoPixel DMA linking/setup; PB6/PB7 pull-ups; CAN interrupt priority for coexistence with the LED refill deadline |
+| Core/Src/stm32g4xx_it.c | NeoPixel DMA IRQ routing and 1 ms pcb_tests_tick hook |
+| Core/Src/qdd_joint.c | Guard the original CAN RX callback with !PCB_TEST_MODE to avoid a duplicate callback when using the test receiver |
+| Core/Src/tmc2240_port.c | Guard the original single-driver transport with !PCB_TEST_MODE; test transport handles two chip selects and bounded failures |
+| Drivers/tmc2240_stm32/Inc/TMC2240.h | Increase the existing register-cache instance count from one to two |
+| scara_chess_embedded.ioc | Persist LED timer/DMA settings, encoder/Hall input pulls and modes, DIR_J2 output, CAN filter count/IRQ priorities, PA6 disabled initial level and new PB10 enable |
+| Drivers/as5048a_stm32/* | New adapted C AS5048A transport, license and provenance |
+| Drivers/neopixel_stm32/* | Earlier imported/adapted RGB PWM/DMA transport, license and provenance |
+
+Only PB10 was newly assigned. Existing pin identities were retained. The Hall and
+J2 direction changes correct electrical modes on their existing assigned pins.
+The LED DMA interrupt now has priority 0 and CAN priority 1; timer pulse-count
+interrupts use priority 2 in PCB_TESTS. The short SysTick hook retains priority 0.
+This lets the approximately 30 microsecond LED refill deadline preempt CAN parsing.
+Scope verification under combined activity is still required.
+
+## Driver additions and reuse
+
+- Added **Drivers/as5048a_stm32**, adapted from vmmaniar/bldc-foc-driver,
+  revision 48cbc0da025a9990ee9b18acea2eb5527d16b9fe, MIT. Its README describes the
+  HAL transport and parity fixes.
+- Earlier in this sprint, added **Drivers/neopixel_stm32**, from
+  Crazy-Geeks/STM32-ARGB-DMA revision a47062d56d2855750382ebedf017d0f58135fedd,
+  MIT, adapted for 90 RGB pixels and this timer/DMA.
+- Reused existing **oled/U8g2**, **moteus_stm32**, and **tmc2240_stm32**.
+  No new driver library was needed for buttons, rotary contacts, digital Hall
+  inputs or the MOSFET control output.
+- Existing application disagreements are described in the QDD and stepper
+  sections. Their alternative test behavior stays inside PCB_TESTS.
+
+## What remains unverified or deferred
+
+No requested software component is left unimplemented for lack of another answer.
+The missing second NEMA 14 and electromagnet have selectable tests ready for later.
+The exact electromagnet voltage/current/duty rating and the motor's rated phase
+current/step angle still need hardware confirmation. Neither guessed shaft
+distance nor a verified magnet energizing rating is claimed.
+
+Physical tests are all pending on the user's computer. In particular: encoder
+angle accuracy/magnet alignment, actual QDD gearing/calibration and motion,
+stepper rotation/current/thermal behavior, OLED appearance, LED signal integrity,
+Hall package pin order, and combined power/ground/noise behavior. Homing, Jetson
+communication, chess logic, emergency-stop architecture and pick-and-place are
+outside this sprint. These bench tests do not establish PCB readiness by themselves.
+
+## Waveform checks to perform on the bench
+
+Software checks verify encoding and simulated scheduling, not measured voltages,
+rise/fall times, ringing, pulse integrity, CAN termination or real interrupt latency.
+Use a scope for electrical levels/edges and a logic analyzer for protocol/counts.
+
+| Signal | Probe / expected measurement |
+| --- | --- |
+| NeoPixel data | PA1 and the level-shifter output: about 1.253 us per bit; 0 HIGH about 0.353 us, 1 HIGH about 0.700 us; 2160 data bits for 90 RGB pixels, GRB/MSB-first; reset LOW about 361 us; repeat with CAN and other tests active |
+| AS5048A | SPI2 SCK PB13, MISO PB14, MOSI PB15 and CS PC6/PC7: mode 1, 16 bits, approximately 2.656 MHz, separate command and NOP response frames, CS gaps at least 1 us |
+| OLED / TMC2240 | SPI3 SCK PC10, MISO PB4, MOSI PC12: mode 3, approximately 2.656 MHz; only the intended CS LOW; TMC reads use two 40-bit frames |
+| Stepper STEP | PC0 or PA7: 256 pulses per burst, 500 Hz, 1 ms HIGH/LOW; inspect first/last edges and repeat with LED/CAN interrupts active |
+| Stepper EN/DIR | PA6 or PB10 HIGH while idle, LOW during burst; PC1 or PB2 changes direction before pulses begin |
+| MOSFET control | PB12: LOW at startup, one nominal 100 ms HIGH pulse after the startup wait, then LOW; load current is a separate measurement |
+| CAN-FD | Check CANH/CANL with a suitable differential probe/analyzer: configured 1 Mbit/s arbitration and 5 Mbit/s data; IDs 1 and 2; watchdog/speed/acceleration registers present in position packets |
+| Buttons/Hall/rotary | Released inputs near 3.3 V, asserted contacts near 0 V; inspect bounce/noise and confirm software reports one event or stable transition |
+
+For the combined run, exercise both buttons, rotary knob/switch and each Hall
+sensor while observing all OLEDs/LEDs. Check serial failure messages and the
+over-20ms counter. A zero counter during a representative run is necessary
+evidence for the timing budget; it is not a formal worst-case timing guarantee.
+
 ## Rotary encoder
 
 PB6/PB7 remain assigned to TIM4 in CubeMX. The PCB test reads their input levels
@@ -61,7 +221,10 @@ Five consecutive samples within 0.01 rev and 0.01 rev/s accept a target; reachin
 it at the torque cap is not guaranteed. Movement times out after 60 s per target.
 
 The 200 ms controller watchdog, velocity and acceleration fields are explicitly
-enabled in the command format: the existing library otherwise silently omits them.
+enabled in the command format. Packet-level inspection found the existing serializer
+also omits those registers entirely. A small PCB_TESTS adapter prefixes their encoded
+values to the existing position packet; the driver library is left unchanged.
+Both test modes use this packet, with either a bounded response wait or polling.
 CAN replies time out after 100 ms. Failures request STOP on both motors; lost CAN
 cannot confirm stopping. Reset to retry; no automatic recalibration or recovery.
 Blocking means waiting for the CAN reply, not assuming physical motion completed.
@@ -121,6 +284,8 @@ named constants for the actual motor and verify coil current. No distance or ang
 is inferred from pulses because the motor step angle/mechanics are unconfirmed.
 Driver undervoltage/error flags and SPI failures stop both selected channels;
 failure to finish the pulse burst within 2 seconds also stops the test.
+Power-up GSTAT flags are cleared once after configuration; later undervoltage,
+driver errors, reset or register-reset flags stop the sequence.
 
 Existing end_effector.c has an undeclared ef in check_spin_err, old STEP_EN names,
 and applies repetition-counter assumptions that do not cover TIM3. That application
