@@ -1,5 +1,9 @@
 #include "tests.h"
 
+#if ROTARY_COMPONENT_TEST || COMPREHENSIVE_TEST
+#include "rotary_test.h"
+#endif
+
 #if LED_COMPONENT_TEST || COMPREHENSIVE_TEST
 #include "led_test.h"
 #endif
@@ -15,6 +19,9 @@
 
 void pcb_tests_init(void)
 {
+#if ROTARY_COMPONENT_TEST || COMPREHENSIVE_TEST
+    rotary_test_init();
+#endif
 #if LED_COMPONENT_TEST || COMPREHENSIVE_TEST
     led_test_init();
 #endif
@@ -31,11 +38,21 @@ void pcb_tests_init(void)
 
 void pcb_tests_run(void)
 {
+#if ROTARY_COMPONENT_TEST || COMPREHENSIVE_TEST
+    rotary_test_run();
+#endif
 #if LED_COMPONENT_TEST || COMPREHENSIVE_TEST
     led_test_run();
 #endif
 
 #if BUTTON_COMPONENT_TEST || COMPREHENSIVE_TEST
     button_test_run();
+#endif
+}
+
+void pcb_tests_tick(void)
+{
+#if ROTARY_COMPONENT_TEST || COMPREHENSIVE_TEST
+    rotary_test_tick();
 #endif
 }

@@ -21,6 +21,10 @@
 #endif
 
 /* Runs all implemented component tests together. */
+#ifndef ROTARY_COMPONENT_TEST
+#define ROTARY_COMPONENT_TEST 0
+#endif
+
 #ifndef COMPREHENSIVE_TEST
 #define COMPREHENSIVE_TEST 0
 #endif
@@ -41,5 +45,12 @@ void pcb_tests_init(void);
  * @ return : None.
  */
 void pcb_tests_run(void);
+
+/**
+ * @ brief : Sample enabled fast inputs from the 1 ms SysTick interrupt.
+ * @ param : None.
+ * @ return : None.
+ */
+void pcb_tests_tick(void);
 
 #endif
