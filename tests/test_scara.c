@@ -231,5 +231,13 @@ int main(void){
     fixture(&s);s.selected=COMPONENT_ENCODER0;now=UINT32_MAX-2U;run_tick(&s);
     now=1;run_tick(&s);assert(sensor_samples==1);
     now=2;run_tick(&s);assert(sensor_samples==2);
+    /* A failed TX can leave ownership without any active motion flags. */
+    for(unsigned axis=0;axis<2;++axis){
+        fixture(&s);joints[axis].stop_required=true;
+        assert(!joints[axis].holding&&!joints[axis].is_busy&&!joints[axis].stop_pending);
+        assert(scara_reference(&s,axis,now)==MOTION_BUSY);
+        scara_stop(&s,MOTION_COMM);
+        assert(stops[axis]==1&&stops[1-axis]==0&&s.fault==MOTION_COMM);
+    }
     puts("SCARA orchestration tests passed: preflight/partial failures, XY dependencies, future Z path, healthy reference and bounded SPI scheduling");
 }

@@ -141,7 +141,7 @@ QDDJoint_t *qdd_joint_init(FDCAN_HandleTypeDef *can, uint32_t id,
 motion_result_t qdd_configure(QDDJoint_t *j, const qdd_config_t *c)
 {
     if (!j || !j->allocated) return MOTION_INVALID;
-    if (j->is_busy || j->holding || j->stop_pending) return MOTION_BUSY;
+    if (j->is_busy || j->holding || j->stop_pending || j->stop_required) return MOTION_BUSY;
     qdd_config_t copy = c ? *c : qdd_config_unset();
     j->configured = j->calibrated = j->seen_feedback = false;
     j->measured_rad = NAN;
@@ -154,14 +154,14 @@ motion_result_t qdd_configure(QDDJoint_t *j, const qdd_config_t *c)
 }
 void qdd_set_reference_valid(QDDJoint_t *j, bool valid)
 {
-    if (j && valid && (j->holding || j->is_busy || j->stop_pending)) return;
+    if (j && valid && (j->holding || j->is_busy || j->stop_pending || j->stop_required)) return;
     if (j && !valid && (j->holding || j->is_busy)) {
         (void)qdd_stop(j, HAL_GetTick());
         if (j->fault == MOTION_OK) j->fault = MOTION_UNHOMED;
     }
     if (j) j->calibrated = valid && j->allocated && j->configured && j->output_valid &&
         j->fault == MOTION_OK && j->observed_fault == MOTION_OK &&
-        !j->holding && !j->is_busy && !j->stop_pending;
+        !j->holding && !j->is_busy && !j->stop_pending && !j->stop_required;
 }
 void qdd_set_output_feedback(QDDJoint_t *j, float rad, uint32_t now, bool valid)
 {
@@ -254,7 +254,7 @@ motion_result_t qdd_preflight(const QDDJoint_t *j, float rad, uint32_t now)
     if (!isfinite(rad)) return MOTION_INVALID;
     motion_result_t r = healthy(j, now, NULL);
     if (r != MOTION_OK) return r;
-    if (j->is_busy || j->stop_pending) return MOTION_BUSY;
+    if (j->is_busy || j->stop_pending || (j->stop_required && !j->holding)) return MOTION_BUSY;
     if (rad < j->config.min_rad || rad > j->config.max_rad) return MOTION_INVALID;
     float converted;
     if (!motor_position(&j->config, rad, &converted)) return MOTION_INVALID;
@@ -290,6 +290,7 @@ motion_result_t qdd_start(QDDJoint_t *j, float rad, uint32_t now)
         return j->fault;
     }
     j->is_busy = true; j->holding = true; j->stop_acknowledged = false;
+    j->stop_required = true; j->stop_rx_count = j->motor->rx_count;
     return MOTION_OK; /* Transmit accepted; NOT physical completion. */
 }
 motion_result_t qdd_stop(QDDJoint_t *j, uint32_t now)
@@ -297,17 +298,17 @@ motion_result_t qdd_stop(QDDJoint_t *j, uint32_t now)
     if (!j || !j->allocated) return MOTION_INVALID;
     if (!j->configured || j->config.stop_policy == QDD_STOP_UNSET) return MOTION_NOT_CONFIGURED;
     if (j->stop_pending) return MOTION_OK; /* Preserve the original request/deadline. */
-    if (!j->holding && !j->is_busy) { j->calibrated = false; return MOTION_OK; }
+    if (!j->holding && !j->is_busy && !j->stop_required) { j->calibrated = false; return MOTION_OK; }
     HAL_StatusTypeDef s;
-    bool was_holding = j->holding;
-    bool was_active = j->holding || j->is_busy;
+    bool owned = j->holding || j->is_busy || j->stop_required;
+    j->stop_required = owned;
+    j->stop_rx_count = j->motor->rx_count;
     j->is_busy = false; j->holding = false; j->calibrated = false;
     j->stop_acknowledged = false; j->stop_pending = false;
-    if (!was_active) return MOTION_OK;
     if (j->config.stop_policy == QDD_STOP_HOLD) {
-        /* Never energize a passive motor to stop it. If feedback is invalid,
-         * stop renewing commands: the finite controller watchdog applies. */
-        if (!was_holding) return MOTION_OK;
+        /* Only retry an already owned POSITION hold. A passive or STOPPED
+         * motor must never be energized merely to satisfy a stop request. */
+        if (!owned) return MOTION_OK;
         double measured;
         motion_result_t feedback = motor_feedback(j, now, &measured);
         if (feedback != MOTION_OK) return feedback;
@@ -322,6 +323,32 @@ motion_result_t qdd_stop(QDDJoint_t *j, uint32_t now)
     j->stop_pending = s == HAL_OK;
     if (s != HAL_OK) { j->fault = MOTION_COMM; return MOTION_COMM; }
     return MOTION_OK; /* Requested; inspect acknowledgement and velocity. */
+}
+/* Keep runtime completion and persistent-obligation clearance on the same
+ * measured evidence. Historical motion faults do not prevent proving a stop. */
+static bool stopped_measurement(const QDDJoint_t *j, uint32_t now, uint8_t expected)
+{
+    if (!j || !j->allocated || !j->configured || !j->motor || !j->motor->registered ||
+        j->motor->last_error != MOTEUS_OK ||
+        qdd_feedback_age(j, now) >= j->config.feedback_timeout_ms ||
+        (j->motor->result.valid_fields & MOTEUS_FEEDBACK_REQUIRED) != MOTEUS_FEEDBACK_REQUIRED ||
+        qdd_controller_faulted(j->motor->result.mode, j->motor->result.fault) ||
+        j->motor->result.mode != expected || !isfinite(j->motor->result.position) ||
+        !isfinite(j->motor->result.velocity) ||
+        fabs((double)j->motor->result.velocity) * TWO_PI_D / j->config.motor_rev_per_joint_rev >
+            j->config.velocity_tolerance_rad_s ||
+        !j->output_valid || now - j->output_ms >= j->config.feedback_timeout_ms ||
+        !isfinite(j->output_rad) || !isfinite(j->output_velocity_rad_s) ||
+        fabsf(j->output_velocity_rad_s) > j->config.velocity_tolerance_rad_s)
+        return false;
+    return true;
+}
+bool qdd_stop_confirmed(const QDDJoint_t *j, uint32_t now)
+{
+    if (!j || !j->stop_acknowledged || j->config.stop_policy == QDD_STOP_UNSET) return false;
+    uint8_t expected = j->config.stop_policy == QDD_STOP_COAST ? MOTEUS_MODE_STOPPED :
+        j->config.stop_policy == QDD_STOP_BRAKE ? MOTEUS_MODE_BRAKE : MOTEUS_MODE_POSITION;
+    return stopped_measurement(j, now, expected);
 }
 static void fail(QDDJoint_t *j, motion_result_t fault, uint32_t now)
 {
@@ -383,6 +410,11 @@ void qdd_tick(QDDJoint_t *j, uint32_t now)
     if (j->stop_pending && now - j->stop_started_ms >= j->config.feedback_timeout_ms) {
         j->stop_pending = false; j->fault = MOTION_TIMEOUT;
     }
+    /* HOLD remains owned even after stationary confirmation: later feedback
+     * loss must not turn a still energized controller into a passive device.
+     * Only explicit fresh STOPPED recovery retires HOLD ownership. */
+    if (j->stop_required && j->config.stop_policy != QDD_STOP_HOLD &&
+        qdd_stop_confirmed(j, now)) j->stop_required = false;
     uint32_t period = j->configured ? j->config.command_period_ms : 20U;
     if (now - j->last_tx_ms < period) return;
     HAL_StatusTypeDef sent;
@@ -408,12 +440,15 @@ motion_result_t qdd_recover(QDDJoint_t *j, uint32_t now)
     motion_result_t feedback = motor_feedback(j, now, &measured);
     if (feedback != MOTION_OK) return feedback;
     if (j->motor->result.mode != MOTEUS_MODE_STOPPED || j->motor->result.fault != 0) return MOTION_DEVICE_FAULT;
+    if (j->stop_required && (j->motor->rx_count == j->stop_rx_count ||
+        !stopped_measurement(j, now, MOTEUS_MODE_STOPPED))) return MOTION_BUSY;
+    j->stop_required = false;
     j->fault = j->observed_fault = MOTION_OK; j->calibrated = false;
     return MOTION_OK;
 }
 void qdd_joint_destroy(QDDJoint_t *j)
 {
-    if (!j || !j->allocated || j->is_busy || j->holding || j->stop_pending) return;
+    if (!j || !j->allocated || j->is_busy || j->holding || j->stop_pending || j->stop_required) return;
     moteus_deinit(j->motor); memset(j, 0, sizeof(*j));
 }
 void qdd_calibrate(QDDJoint_t *j) { qdd_set_reference_valid(j, false); }

@@ -196,7 +196,7 @@ motion_result_t scara_move_xy(Scara_t *s, float a, float b, uint32_t now) {
 void scara_stop(Scara_t *s, motion_result_t reason) {
     s->fault = reason == MOTION_OK || reason == MOTION_BUSY ? MOTION_DEVICE_FAULT : reason;
     for (unsigned i = 0; i < 2; ++i)
-        if (s->joint[i] && (s->joint[i]->holding || s->joint[i]->is_busy))
+        if (s->joint[i] && (s->joint[i]->holding || s->joint[i]->is_busy || s->joint[i]->stop_required))
             (void)qdd_stop(s->joint[i], HAL_GetTick());
     if (s->ef && (s->ef->enabled || s->ef->phase != EF_IDLE))
         (void)end_effector_stop(s->ef, s->fault);
@@ -229,7 +229,7 @@ motion_result_t scara_reference(Scara_t *s, unsigned i, uint32_t now) {
     if (s->fault != MOTION_OK)
         return s->fault;
     QDDJoint_t *j = s->joint[i];
-    if (j->holding || j->is_busy || j->stop_pending)
+    if (j->holding || j->is_busy || j->stop_pending || j->stop_required)
         return MOTION_BUSY;
     const uint32_t required = (COMPONENT_QDD0 | COMPONENT_ENCODER0) << i;
     if ((s->selected & required) != required || !s->encoder[i].mapped_valid)
