@@ -21,14 +21,18 @@ static size_t sample(uint8_t *data, uint8_t mode, float pos, float vel, uint8_t 
     data[13]=0x21; data[14]=15; data[15]=fault;
     return 16;
 }
-static void publish(QDDJoint_t *j, uint32_t now, uint8_t mode, float output_rad, uint8_t fault)
+static void publish_wire(QDDJoint_t *j, uint32_t now, uint8_t mode, float rev, uint8_t fault)
 {
     ticks=now; uint8_t bytes[64];
-    float rev = (float)((double)j->config.motor_zero_rev + (double)j->config.direction * output_rad *
-                      j->config.motor_rev_per_joint_rev / 6.283185307179586);
     FDCAN_RxHeaderTypeDef h={.Identifier=(uint32_t)j->motor->id<<8};
     size_t n=sample(bytes,mode,rev,0,fault);
     moteus_process_rx(&h,bytes,(uint32_t)n);
+}
+static void publish(QDDJoint_t *j, uint32_t now, uint8_t mode, float output_rad, uint8_t fault)
+{
+    float rev = (float)((double)j->config.motor_zero_rev + (double)j->config.direction * output_rad *
+                      j->config.motor_rev_per_joint_rev / 6.283185307179586);
+    publish_wire(j,now,mode,rev,fault);
 }
 static void receive(QDDJoint_t *j, uint32_t now, uint8_t mode, float output_rad, uint8_t fault)
 {
@@ -345,4 +349,346 @@ static void test_commanded_torque_limit(void)
         assert(qdd_recover(j,120)==MOTION_OK);qdd_joint_destroy(j);
     }
 }
-int main(void) { test_protocol(); test_joint(); test_rx_order_stop_and_conversion(); test_commanded_torque_limit(); puts("QDD/protocol tests passed"); return 0; }
+static void test_endpoint_wire_roundtrip(void)
+{
+    FDCAN_HandleTypeDef bus={0};
+    for(unsigned conversion=0;conversion<2;++conversion)
+    for(int direction=-1;direction<=1;direction+=2)for(int endpoint=-1;endpoint<=1;endpoint+=2) {
+        QDDJoint_t *j=qdd_joint_init(&bus,1,NULL,0,NULL,0,0);
+        qdd_config_t c=configuration();
+        c.motor_zero_rev=conversion?0:2.5f;c.motor_rev_per_joint_rev=conversion?9:3;c.direction=(int8_t)direction;
+        assert(qdd_configure(j,&c)==MOTION_OK);
+        receive(j,100,MOTEUS_MODE_STOPPED,.99f*endpoint,0);qdd_set_reference_valid(j,true);
+        assert(qdd_start(j,(float)endpoint,100)==MOTION_OK);
+        const float wire=written(MOTEUS_REG_POSITION);
+        double decoded=((double)wire-c.motor_zero_rev)*6.283185307179586/c.motor_rev_per_joint_rev*direction;
+        assert(decoded>=c.min_rad&&decoded<=c.max_rad&&fabs(decoded-endpoint)<=c.position_tolerance_rad);
+        /* Echo the actual transmitted binary32 value, not a fresh conversion
+         * from application radians that could hide outward rounding. */
+        for(unsigned now=110;now<=140;now+=10) {
+            publish_wire(j,now,MOTEUS_MODE_POSITION,wire,0);
+            qdd_set_output_feedback(j,(float)endpoint,now,true);qdd_tick(j,now);
+            assert(j->fault==MOTION_OK&&j->measured_rad>=c.min_rad&&j->measured_rad<=c.max_rad);
+            assert(fabsf(j->measured_rad-endpoint)<=c.position_tolerance_rad);
+        }
+        assert(!j->is_busy&&qdd_status(j,140)==MOTION_OK);
+        assert(qdd_stop(j,141)==MOTION_OK);
+        publish_wire(j,142,MOTEUS_MODE_STOPPED,wire,0);qdd_tick(j,142);
+        assert(qdd_recover(j,142)==MOTION_OK);qdd_joint_destroy(j);
+    }
+}
+static void test_feedback_precision(void)
+{
+    FDCAN_HandleTypeDef bus={0};
+    for(int direction=-1;direction<=1;direction+=2) {
+        qdd_config_t c=configuration();c.motor_zero_rev=0;c.motor_rev_per_joint_rev=3;
+        c.direction=(int8_t)direction;c.position_tolerance_rad=1e-9f;
+        QDDJoint_t *j=qdd_joint_init(&bus,1,NULL,0,NULL,0,0);
+        /* Float telemetry rounds to exactly one, hiding error above this
+         * synthetic tolerance. Such a configuration must not be accepted. */
+        assert(qdd_configure(j,&c)==MOTION_NOT_CONFIGURED);qdd_joint_destroy(j);
+        c=configuration();c.motor_zero_rev=0;c.motor_rev_per_joint_rev=9;c.direction=(int8_t)direction;
+        j=qdd_joint_init(&bus,1,NULL,0,NULL,0,0);assert(qdd_configure(j,&c)==MOTION_OK);
+        receive(j,100,MOTEUS_MODE_STOPPED,0,0);qdd_set_reference_valid(j,true);
+        assert(qdd_start(j,.5f,100)==MOTION_OK);
+        float outside=(float)((double)direction*9/6.283185307179586);
+        double actual=(double)outside*6.283185307179586/9*direction;
+        assert(actual>1&&(float)actual==1); /* Rounding must not hide the bound violation. */
+        publish_wire(j,110,MOTEUS_MODE_POSITION,outside,0);
+        publish(j,110,MOTEUS_MODE_POSITION,.5f,0);qdd_tick(j,110);
+        assert(j->fault==MOTION_INVALID&&!j->is_busy);
+        receive(j,111,MOTEUS_MODE_STOPPED,.5f,0);
+        assert(qdd_recover(j,111)==MOTION_OK);qdd_joint_destroy(j);
+    }
+    for(unsigned agreement=0;agreement<2;++agreement) {
+        qdd_config_t c=configuration();c.motor_zero_rev=0;c.motor_rev_per_joint_rev=3;c.direction=1;
+        c.min_rad=-.5f;c.max_rad=.5f;c.position_tolerance_rad=5e-9f;
+        if(agreement)c.feedback_agreement_rad=5e-9f;
+        QDDJoint_t *j=qdd_joint_init(&bus,1,NULL,0,NULL,0,0);assert(qdd_configure(j,&c)==MOTION_OK);
+        receive(j,200,MOTEUS_MODE_STOPPED,0,0);qdd_set_reference_valid(j,true);
+        assert(qdd_start(j,.25f,200)==MOTION_OK);
+        float offset=nextafterf(written(MOTEUS_REG_POSITION),INFINITY);
+        double actual=(double)offset*6.283185307179586/3;
+        assert((float)actual==.25f&&fabs(actual-.25)>c.position_tolerance_rad);
+        for(unsigned now=210;now<=250;now+=10) {
+            publish_wire(j,now,MOTEUS_MODE_POSITION,offset,0);
+            qdd_set_output_feedback(j,.25f,now,true);qdd_tick(j,now);
+        }
+        if(agreement)assert(j->fault==MOTION_DEVICE_FAULT&&!j->is_busy);
+        else assert(j->fault==MOTION_OK&&j->is_busy&&j->settled_samples==0);
+        (void)qdd_stop(j,251);receive(j,252,MOTEUS_MODE_STOPPED,0,0);
+        assert(qdd_recover(j,252)==MOTION_OK);qdd_joint_destroy(j);
+    }
+}
+static void test_batched_limit_observation(void)
+{
+    FDCAN_HandleTypeDef bus={0};
+    for(int policy=QDD_STOP_COAST;policy<=QDD_STOP_HOLD;++policy) {
+        QDDJoint_t *j=qdd_joint_init(&bus,1,NULL,0,NULL,0,0);
+        qdd_config_t c=configuration();c.stop_policy=(qdd_stop_policy_t)policy;
+        assert(qdd_configure(j,&c)==MOTION_OK);
+        receive(j,100,MOTEUS_MODE_STOPPED,.99f,0);qdd_set_reference_valid(j,true);
+        assert(qdd_start(j,.999f,100)==MOTION_OK);
+        receive(j,110,MOTEUS_MODE_POSITION,.999f,0);
+        unsigned tx=transmissions;
+        publish(j,111,MOTEUS_MODE_POSITION,1.0001f,0);
+        publish(j,111,MOTEUS_MODE_POSITION,.9999f,0);
+        qdd_set_output_feedback(j,.9999f,111,true);
+        assert(transmissions==tx); /* Observation cannot emit control traffic. */
+        assert(qdd_status(j,111)==MOTION_INVALID&&qdd_preflight(j,0,111)==MOTION_INVALID);
+        qdd_tick(j,111);
+        assert(j->fault==MOTION_INVALID&&!j->is_busy&&!j->calibrated&&j->stop_pending);
+        if(policy==QDD_STOP_HOLD)assert(j->holding&&fabsf(j->target_rad-.9999f)<1e-6f);
+        else assert(!j->holding);
+        uint8_t expected=policy==QDD_STOP_COAST?MOTEUS_MODE_STOPPED:
+            policy==QDD_STOP_BRAKE?MOTEUS_MODE_BRAKE:MOTEUS_MODE_POSITION;
+        receive(j,112,expected,.9999f,0);assert(j->stop_acknowledged&&!j->stop_pending);
+        qdd_set_reference_valid(j,true);assert(!j->calibrated);
+        assert(qdd_start(j,0,112)==MOTION_INVALID);
+        if(policy==QDD_STOP_HOLD) {
+            tx=transmissions;qdd_tick(j,121);
+            assert(transmissions==tx+1&&written(MOTEUS_REG_MODE)==MOTEUS_MODE_POSITION);
+            assert(qdd_recover(j,121)==MOTION_BUSY);
+        } else assert(qdd_recover(j,172)==MOTION_STALE);
+        receive(j,173,MOTEUS_MODE_POSITION,.9999f,0);
+        assert(qdd_recover(j,173)!=MOTION_OK);
+        receive(j,184,MOTEUS_MODE_STOPPED,.9999f,0);
+        assert(qdd_recover(j,184)==MOTION_OK&&!j->calibrated);
+        qdd_set_reference_valid(j,true);assert(qdd_start(j,.999f,184)==MOTION_OK);
+        receive(j,185,MOTEUS_MODE_POSITION,.9999f,0);
+        assert(qdd_stop(j,186)==MOTION_OK);
+        receive(j,187,expected,.9999f,0);
+        receive(j,198,MOTEUS_MODE_STOPPED,.9999f,0);
+        assert(qdd_recover(j,198)==MOTION_OK);qdd_joint_destroy(j);
+    }
+}
+static void test_batched_modes_and_recovery(void)
+{
+    FDCAN_HandleTypeDef bus={0};
+    const uint8_t violations[]={MOTEUS_MODE_STOPPED,MOTEUS_MODE_FAULT,MOTEUS_MODE_TIMEOUT};
+    for(unsigned k=0;k<sizeof violations;++k) {
+        QDDJoint_t *j=qdd_joint_init(&bus,1,NULL,0,NULL,0,0);
+        qdd_config_t c=configuration();assert(qdd_configure(j,&c)==MOTION_OK);
+        receive(j,100,MOTEUS_MODE_STOPPED,0,0);qdd_set_reference_valid(j,true);
+        assert(qdd_start(j,.25f,100)==MOTION_OK);
+        /* A stopped response queued before POSITION begins is allowed during
+         * startup grace. Once POSITION has been observed, departure is not. */
+        publish(j,101,MOTEUS_MODE_STOPPED,0,0);
+        publish(j,101,MOTEUS_MODE_POSITION,0,0);
+        qdd_set_output_feedback(j,0,101,true);qdd_tick(j,101);
+        assert(j->fault==MOTION_OK&&j->is_busy&&j->controller_position_seen);
+        unsigned tx=transmissions;
+        publish(j,102,violations[k],0,0);
+        publish(j,102,MOTEUS_MODE_POSITION,0,0);
+        assert(transmissions==tx&&qdd_status(j,102)==MOTION_DEVICE_FAULT);
+        qdd_tick(j,102);
+        assert(j->fault==MOTION_DEVICE_FAULT&&!j->is_busy&&j->stop_pending);
+        receive(j,103,MOTEUS_MODE_STOPPED,0,0);
+        assert(qdd_recover(j,163)==MOTION_STALE);
+        assert(j->observed_fault==MOTION_DEVICE_FAULT);
+        receive(j,164,MOTEUS_MODE_STOPPED,0,0);
+        assert(qdd_recover(j,164)==MOTION_OK&&!j->calibrated);
+        assert(j->observed_fault==MOTION_OK);qdd_joint_destroy(j);
+    }
+    /* Adversarial fault/healthy batches are a transport-level contract test;
+     * they do not assert autonomous recovery behavior in controller firmware. */
+    QDDJoint_t *j=qdd_joint_init(&bus,1,NULL,0,NULL,0,0);
+    QDDJoint_t *other=qdd_joint_init(&bus,2,NULL,0,NULL,0,0);
+    qdd_config_t c=configuration();
+    assert(qdd_configure(j,&c)==MOTION_OK&&qdd_configure(other,&c)==MOTION_OK);
+    receive(j,200,MOTEUS_MODE_STOPPED,0,0);
+    receive(other,200,MOTEUS_MODE_STOPPED,0,0);qdd_set_reference_valid(other,true);
+    publish(j,201,MOTEUS_MODE_FAULT,0,1);
+    publish(j,201,MOTEUS_MODE_STOPPED,0,0);
+    assert(qdd_configure(j,&c)==MOTION_OK); /* Configuration is not recovery. */
+    qdd_set_reference_valid(j,true);
+    assert(!j->calibrated&&qdd_status(j,201)==MOTION_DEVICE_FAULT);
+    assert(qdd_status(other,201)==MOTION_OK); /* Latches are per motor. */
+    assert(qdd_recover(j,201)==MOTION_STALE); /* Must sample after configure. */
+    receive(j,202,MOTEUS_MODE_STOPPED,0,0);
+    assert(j->fault==MOTION_DEVICE_FAULT);
+    assert(qdd_recover(j,202)==MOTION_OK&&!j->calibrated);
+    qdd_set_reference_valid(j,true);assert(qdd_status(j,202)==MOTION_OK);
+    qdd_joint_destroy(j);qdd_joint_destroy(other);
+}
+static void test_distinct_output_sample_settling(void)
+{
+    FDCAN_HandleTypeDef bus={0};
+    QDDJoint_t *j=qdd_joint_init(&bus,1,NULL,0,NULL,0,0);
+    qdd_config_t c=configuration();assert(qdd_configure(j,&c)==MOTION_OK);
+    receive(j,100,MOTEUS_MODE_STOPPED,0,0);qdd_set_reference_valid(j,true);
+    assert(qdd_start(j,0,100)==MOTION_OK);
+    receive(j,110,MOTEUS_MODE_POSITION,0,0);assert(j->settled_samples==1);
+    /* New CAN samples cannot reuse one independent output encoder sample. */
+    for(unsigned t=111;t<=113;++t) {
+        publish(j,t,MOTEUS_MODE_POSITION,0,0);qdd_tick(j,t);
+    }
+    assert(j->is_busy&&j->settled_samples==1);
+    receive(j,120,MOTEUS_MODE_POSITION,0,0);assert(j->is_busy&&j->settled_samples==2);
+    receive(j,130,MOTEUS_MODE_POSITION,0,0);assert(!j->is_busy&&qdd_status(j,130)==MOTION_OK);
+    assert(qdd_stop(j,131)==MOTION_OK);receive(j,132,MOTEUS_MODE_STOPPED,0,0);
+    assert(qdd_recover(j,132)==MOTION_OK);qdd_joint_destroy(j);
+}
+static void readonly_check(QDDJoint_t *j, uint32_t now,
+    motion_result_t validation, motion_result_t status)
+{
+    QDDJoint_t before;
+    moteus_motor_t motor_before;
+    moteus_can_frame_t frame_before;
+    memcpy(&before,j,sizeof before);
+    memcpy(&motor_before,j->motor,sizeof motor_before);
+    memcpy(&frame_before,&last_frame,sizeof frame_before);
+    uint32_t sent_before=transmissions;
+    for(unsigned repeat=0;repeat<3;++repeat) {
+        assert(qdd_validate_active(j,now)==validation);
+        assert(qdd_status(j,now)==status);
+    }
+    assert(memcmp(j,&before,sizeof before)==0);
+    assert(memcmp(j->motor,&motor_before,sizeof motor_before)==0);
+    assert(memcmp(&last_frame,&frame_before,sizeof last_frame)==0);
+    assert(transmissions==sent_before);
+}
+static QDDJoint_t *active(FDCAN_HandleTypeDef *bus, qdd_stop_policy_t policy, float target)
+{
+    QDDJoint_t *j=qdd_joint_init(bus,1,NULL,0,NULL,0,0);
+    qdd_config_t c=configuration();c.stop_policy=policy;
+    assert(j&&qdd_configure(j,&c)==MOTION_OK);
+    receive(j,100,MOTEUS_MODE_STOPPED,0,0);qdd_set_reference_valid(j,true);
+    assert(qdd_start(j,target,100)==MOTION_OK);
+    return j;
+}
+static void stopped_cleanup(QDDJoint_t *j,uint32_t now)
+{
+    (void)qdd_stop(j,now);
+    receive(j,now+11,MOTEUS_MODE_STOPPED,0,0);
+    assert(qdd_recover(j,now+11)==MOTION_OK);
+    qdd_joint_destroy(j);
+}
+static void test_passive_validation(void)
+{
+    FDCAN_HandleTypeDef bus={0};QDDJoint_t empty={0};
+    assert(qdd_validate_active(NULL,0)==MOTION_INVALID);
+    assert(qdd_validate_active(&empty,0)==MOTION_INVALID);
+    QDDJoint_t *j=qdd_joint_init(&bus,1,NULL,0,NULL,0,0);assert(j);
+    readonly_check(j,UINT32_MAX,MOTION_OK,MOTION_NOT_CONFIGURED);
+    qdd_config_t c=configuration();assert(qdd_configure(j,&c)==MOTION_OK);
+    readonly_check(j,UINT32_MAX,MOTION_OK,MOTION_UNHOMED);
+    /* Passive devices do not need feedback/reference for unrelated outputs,
+     * but a received controller fault still gates dispatch before tick. */
+    publish(j,100,MOTEUS_MODE_FAULT,0,1);
+    readonly_check(j,100,MOTION_DEVICE_FAULT,MOTION_DEVICE_FAULT);
+    receive(j,101,MOTEUS_MODE_STOPPED,0,0);
+    assert(qdd_recover(j,101)==MOTION_OK);qdd_joint_destroy(j);
+}
+static void test_startup_and_settling_validation(void)
+{
+    FDCAN_HandleTypeDef bus={0};
+    QDDJoint_t *j=active(&bus,QDD_STOP_COAST,0);
+    readonly_check(j,100,MOTION_OK,MOTION_BUSY);
+    publish(j,101,MOTEUS_MODE_STOPPED,0,0);qdd_set_output_feedback(j,0,101,true);
+    readonly_check(j,101,MOTION_OK,MOTION_BUSY);
+    assert(!j->controller_position_seen);qdd_tick(j,101);
+    assert(!j->controller_position_seen&&j->fault==MOTION_OK);
+    /* Inspecting the fresh POSITION must not consume the sample or settle. */
+    publish(j,110,MOTEUS_MODE_POSITION,0,0);qdd_set_output_feedback(j,0,110,true);
+    assert(j->settled_samples==0);
+    readonly_check(j,110,MOTION_OK,MOTION_BUSY);
+    qdd_tick(j,110);assert(j->settled_samples==1&&j->is_busy);
+    receive(j,120,MOTEUS_MODE_POSITION,0,0);assert(j->settled_samples==2);
+    publish(j,130,MOTEUS_MODE_POSITION,0,0);qdd_set_output_feedback(j,0,130,true);
+    readonly_check(j,130,MOTION_OK,MOTION_BUSY);assert(j->settled_samples==2);
+    qdd_tick(j,130);assert(!j->is_busy&&j->settled_samples==3);
+    readonly_check(j,130,MOTION_OK,MOTION_OK);stopped_cleanup(j,131);
+    j=active(&bus,QDD_STOP_COAST,.25f);
+    publish(j,159,MOTEUS_MODE_STOPPED,0,0);qdd_set_output_feedback(j,0,159,true);
+    readonly_check(j,159,MOTION_OK,MOTION_BUSY);
+    publish(j,160,MOTEUS_MODE_STOPPED,0,0);qdd_set_output_feedback(j,0,160,true);
+    readonly_check(j,160,MOTION_DEVICE_FAULT,MOTION_DEVICE_FAULT);
+    qdd_tick(j,160);assert(j->fault==MOTION_DEVICE_FAULT);stopped_cleanup(j,161);
+}
+static void test_active_fault_validation(void)
+{
+    FDCAN_HandleTypeDef bus={0};
+    for(unsigned failure=0;failure<6;++failure) {
+        QDDJoint_t *j=active(&bus,QDD_STOP_COAST,.25f);
+        motion_result_t expected=MOTION_STALE;uint32_t now=160;
+        if(failure==0) qdd_set_output_feedback(j,0,now,true); /* stale motor only */
+        if(failure==1) publish(j,now,MOTEUS_MODE_POSITION,0,0); /* stale encoder only */
+        if(failure==2) {
+            now=110;expected=MOTION_INVALID;
+            publish(j,now,MOTEUS_MODE_POSITION,0,0);qdd_set_output_feedback(j,2,now,true);
+        }
+        if(failure==3) {
+            now=600;expected=MOTION_TIMEOUT;
+            publish(j,now,MOTEUS_MODE_POSITION,0,0);qdd_set_output_feedback(j,0,now,true);
+        }
+        if(failure==4) {
+            now=110;expected=MOTION_COMM;ticks=now;
+            uint8_t malformed[]={0x51};
+            FDCAN_RxHeaderTypeDef h={.Identifier=(uint32_t)j->motor->id<<8};
+            moteus_process_rx(&h,malformed,sizeof malformed);
+            /* Latest good fields cannot erase the unconsumed malformed event. */
+            publish(j,now,MOTEUS_MODE_POSITION,0,0);qdd_set_output_feedback(j,0,now,true);
+        }
+        if(failure==5) {
+            now=110;expected=MOTION_INVALID;
+            publish(j,now,MOTEUS_MODE_POSITION,1.1f,0);
+            publish(j,now,MOTEUS_MODE_POSITION,0,0);qdd_set_output_feedback(j,0,now,true);
+        }
+        assert(j->fault==MOTION_OK);
+        readonly_check(j,now,expected,expected);
+        qdd_tick(j,now);assert(j->fault==expected&&!j->is_busy);
+        readonly_check(j,now+1,expected,expected); /* latched rejection stays read-only */
+        stopped_cleanup(j,now+1);
+    }
+}
+static void test_idle_hold_drift_validation(void)
+{
+    FDCAN_HandleTypeDef bus={0};QDDJoint_t *j=active(&bus,QDD_STOP_COAST,0);
+    for(unsigned now=110;now<=130;now+=10)receive(j,now,MOTEUS_MODE_POSITION,0,0);
+    assert(j->holding&&j->calibrated&&!j->is_busy);
+    readonly_check(j,130,MOTION_OK,MOTION_OK);
+    /* Preserve existing fresh-CAN drift sampling semantics exactly. */
+    qdd_set_output_feedback(j,.01f,131,true);
+    readonly_check(j,131,MOTION_OK,MOTION_OK);qdd_tick(j,131);assert(j->fault==MOTION_OK);
+    publish(j,132,MOTEUS_MODE_POSITION,.01f,0);qdd_set_output_feedback(j,.01f,132,true);
+    readonly_check(j,132,MOTION_DEVICE_FAULT,MOTION_DEVICE_FAULT);
+    qdd_tick(j,132);assert(j->fault==MOTION_DEVICE_FAULT&&!j->is_busy);
+    stopped_cleanup(j,133);
+}
+static void test_idle_hold_freshness_boundary(void)
+{
+    FDCAN_HandleTypeDef bus={0};
+    for(unsigned motor_stale=0;motor_stale<2;++motor_stale) {
+        QDDJoint_t *j=active(&bus,QDD_STOP_COAST,0);
+        for(unsigned now=110;now<=130;now+=10)receive(j,now,MOTEUS_MODE_POSITION,0,0);
+        assert(j->holding&&!j->is_busy&&j->calibrated);
+        readonly_check(j,189,MOTION_OK,MOTION_OK);
+        if(motor_stale)qdd_set_output_feedback(j,0,190,true);
+        else publish(j,190,MOTEUS_MODE_POSITION,0,0);
+        readonly_check(j,190,MOTION_STALE,MOTION_STALE);
+        qdd_tick(j,190);assert(j->fault==MOTION_STALE&&!j->calibrated);
+        stopped_cleanup(j,191);
+    }
+}
+static void test_stop_hold_validation(void)
+{
+    FDCAN_HandleTypeDef bus={0};QDDJoint_t *j=active(&bus,QDD_STOP_HOLD,0);
+    receive(j,110,MOTEUS_MODE_POSITION,0,0);
+    assert(qdd_stop(j,111)==MOTION_OK&&j->holding&&!j->calibrated&&j->stop_pending);
+    readonly_check(j,111,MOTION_OK,MOTION_UNHOMED);
+    publish(j,112,MOTEUS_MODE_POSITION,0,0);qdd_set_output_feedback(j,0,112,true);
+    readonly_check(j,112,MOTION_OK,MOTION_UNHOMED);
+    assert(j->stop_pending&&!j->stop_acknowledged);
+    qdd_tick(j,112);assert(!j->stop_pending&&j->stop_acknowledged&&j->holding);
+    readonly_check(j,112,MOTION_OK,MOTION_UNHOMED);
+    /* This API deliberately does not certify post-STOP HOLD freshness or
+     * completion. The runtime STOP supervisor and tick retain those duties. */
+    readonly_check(j,172,MOTION_OK,MOTION_UNHOMED);
+    assert(qdd_recover(j,172)==MOTION_BUSY);
+    receive(j,173,MOTEUS_MODE_POSITION,0,0);assert(j->holding);
+    assert(qdd_recover(j,173)==MOTION_BUSY); /* Validation cannot release torque. */
+    receive(j,184,MOTEUS_MODE_STOPPED,0,0);
+    assert(!j->holding&&qdd_recover(j,184)==MOTION_OK);qdd_joint_destroy(j);
+}
+int main(void) { test_protocol(); test_joint(); test_rx_order_stop_and_conversion(); test_commanded_torque_limit(); test_endpoint_wire_roundtrip(); test_feedback_precision(); test_batched_limit_observation(); test_batched_modes_and_recovery(); test_distinct_output_sample_settling(); test_passive_validation(); test_startup_and_settling_validation(); test_active_fault_validation(); test_idle_hold_drift_validation(); test_idle_hold_freshness_boundary(); test_stop_hold_validation(); puts("QDD/protocol tests passed"); return 0; }

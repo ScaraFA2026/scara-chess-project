@@ -266,6 +266,22 @@ static motion_result_t dispatch_action(void *user, const hp_command_t *c, hp_rep
             return MOTION_BUSY;
         return scara_reference(&arm, c->arg, now);
     }
+    if (c->opcode == HP_ARM && host.active_id && !armed)
+        return MOTION_BUSY; /* Preserve an outstanding STOP acknowledgement. */
+    /* FIFO0 feedback is drained before FIFO1 host commands. Enforce already
+     * observed faults and active-motion checks before any output or lease
+     * renewal, using the same predicates as the later joint tick. Unselected
+     * diagnostic components remain isolated. */
+    for (unsigned i = 0; i < 2; ++i) {
+        QDDJoint_t *j = arm.joint[i];
+        if (!j || !(selected & (COMPONENT_QDD0 << i)))
+            continue;
+        motion_result_t fault = qdd_validate_active(j, now);
+        if (fault != MOTION_OK) {
+            fail(fault);
+            return fault;
+        }
+    }
     if (c->opcode == HP_ARM) {
         /* A new identity can extend an already-authorized, unexpired session.
          * Expiration is checked here as well as in supervise: receive processing
@@ -276,8 +292,6 @@ static motion_result_t dispatch_action(void *user, const hp_command_t *c, hp_rep
             telemetry(r);
             return MOTION_TIMEOUT;
         }
-        if (host.active_id && !armed)
-            return MOTION_BUSY;
         if (!bus_healthy)
             return MOTION_COMM;
         if (arm.fault != MOTION_OK)

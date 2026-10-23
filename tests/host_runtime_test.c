@@ -15,6 +15,7 @@ static uint32_t fake_now;
 static unsigned actuator_calls, stop_calls, oled_mask_seen, rotary_start_calls, prepare_calls;
 static QDDJoint_t joints[2]; static EndEffector_t effector;
 static moteus_motor_t motors[2];
+static motion_result_t active_validation_result[2];
 static bool rx_pending;
 static uint8_t rx_packet[64];
 static uint32_t bus_off, service_delay_ms;
@@ -61,6 +62,9 @@ motion_result_t scara_reference(Scara_t*s,unsigned i,uint32_t n){(void)n;return 
 motion_result_t scara_move_xy(Scara_t*s,float a,float b,uint32_t n){(void)s;(void)a;(void)b;(void)n;++actuator_calls;return MOTION_OK;}
 motion_result_t scara_status(Scara_t*s,uint32_t n){(void)n;return s->fault;}
 bool scara_clearance(Scara_t*s,float h){return s->ef&&s->ef->position_valid&&s->ef->absolute_height>=h;}
+motion_result_t qdd_validate_active(const QDDJoint_t*j,uint32_t n){
+    (void)n;assert(j==&joints[0]||j==&joints[1]);return active_validation_result[j-joints];
+}
 uint32_t qdd_feedback_age(const QDDJoint_t*j,uint32_t n){(void)n;return j?1:UINT32_MAX;}
 motion_result_t qdd_status(const QDDJoint_t*j,uint32_t n){(void)n;if(!j)return MOTION_NOT_CONFIGURED;return j->is_busy?MOTION_BUSY:j->fault;}
 motion_result_t qdd_start(QDDJoint_t*j,float x,uint32_t n){(void)x;(void)n;++actuator_calls;j->is_busy=true;j->holding=true;return MOTION_OK;}
@@ -81,6 +85,7 @@ static hp_reply_t issue(hp_opcode_t op,uint32_t id,uint32_t arg) {
 static void fixture(void) {
     memset(&arm,0,sizeof(arm));memset(joints,0,sizeof(joints));memset(&effector,0,sizeof(effector));
     memset(motors,0,sizeof(motors));
+    memset(active_validation_result,0,sizeof(active_validation_result));
     memset(&displays,0,sizeof(displays));memset((void*)&app_diagnostics,0,sizeof(app_diagnostics));
     armed=false;ready=false;stage=selected=active_axis=stop_mask=stop_started=0;active_op=0;
     tx_head=tx_count=0;actuator_calls=stop_calls=oled_mask_seen=rotary_start_calls=prepare_calls=0;fake_now=100;
@@ -188,6 +193,7 @@ int main(void) {
     r=issue(HP_ARM,6,50);assert(r.result==MOTION_TIMEOUT&&!armed);
     fixture();joints[0].holding=true;
     r=issue(HP_STOP,2,0);assert(r.phase==HP_ACCEPTED&&!armed);
+    selected=COMPONENT_QDD0|COMPONENT_HOST;active_validation_result[0]=MOTION_INVALID;
     r=issue(HP_ARM,3,1000);assert(r.result==MOTION_BUSY&&!armed&&host.active_id==2);
     fixture();r=issue(HP_PREPARE_Z,2,0);assert(r.result==MOTION_NOT_CONFIGURED&&!prepare_calls);
     selected=COMPONENT_Z|COMPONENT_HOST;arm.selected=selected;
@@ -210,6 +216,23 @@ int main(void) {
         fake_now+=50; // exact expiry boundary, with no supervise call
         r=issue(actions[i],3,i==5?1:0);
         assert(r.phase==HP_REJECTED&&r.result==MOTION_TIMEOUT&&!armed&&!host.active_id);
+        assert(!actuator_calls&&!prepare_calls&&stop_calls==1&&!(r.flags&1U));
+        assert(effector.magnet_on==(i==6));
+    }
+    // Each rejection from the shared QDD validator must block every output
+    // operation and lease renewal before supervision consumes the feedback.
+    const motion_result_t validation_errors[]={MOTION_INVALID,MOTION_COMM,MOTION_STALE,MOTION_TIMEOUT,MOTION_DEVICE_FAULT};
+    for(unsigned axis=0;axis<2;++axis)for(unsigned observed=0;observed<sizeof(validation_errors)/sizeof(validation_errors[0]);++observed)
+    for(unsigned i=0;i<sizeof(actions)/sizeof(actions[0])+1;++i){
+        fixture();selected=COMPONENT_ALL;arm.selected=selected;stage=3;
+        arm.config.wiring_confirmed=arm.config.stop_plan_confirmed=true;
+        arm.config.sequence.confirmed=true;arm.config.sequence.clearance_mm=50;
+        effector.driver_ready=true;effector.magnet_on=(i==6);
+        r=issue(HP_ARM,2,1000);assert(r.result==MOTION_OK);
+        active_validation_result[axis]=validation_errors[observed];
+        bool renew=i==sizeof(actions)/sizeof(actions[0]);
+        r=issue(renew?HP_ARM:actions[i],3,renew?1000:i==5?1:0);
+        assert(r.phase==HP_REJECTED&&r.result==validation_errors[observed]&&!armed&&!host.active_id);
         assert(!actuator_calls&&!prepare_calls&&stop_calls==1&&!(r.flags&1U));
         assert(effector.magnet_on==(i==6));
     }
@@ -241,7 +264,10 @@ int main(void) {
     // A failed, unselected QDD must not prevent an independent magnet test.
     fixture();selected=COMPONENT_MAGNET|COMPONENT_HOST;stage=2;
     arm.config.wiring_confirmed=arm.config.stop_plan_confirmed=true;
-    joints[0].fault=MOTION_DEVICE_FAULT;r=issue(HP_ARM,2,1000);assert(r.result==MOTION_OK);
+    joints[0].fault=joints[0].observed_fault=MOTION_DEVICE_FAULT;
+    active_validation_result[0]=MOTION_DEVICE_FAULT;
+    motors[0].invalid_rx_count++;
+    r=issue(HP_ARM,2,1000);assert(r.result==MOTION_OK);
     supervise(fake_now);assert(armed&&arm.fault==MOTION_OK);
     selected|=COMPONENT_QDD0;supervise(fake_now);assert(!armed&&arm.fault==MOTION_DEVICE_FAULT);
     // Actual FIFO dispatch checks bus-off/status failure before a queued magnet request.
