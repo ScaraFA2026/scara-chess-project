@@ -88,7 +88,9 @@ static motion_result_t transfer(as5048a_t *s, uint16_t tx, uint16_t *rx) {
     HAL_GPIO_WritePin(s->cs_port, s->cs_pin, GPIO_PIN_RESET);
     /* CS setup/hold and high time exceed AS5048A minimums at <=170 MHz CPU. */
     for (volatile unsigned i = 0; i < 60; ++i) { __NOP(); }
-    HAL_StatusTypeDef result = HAL_SPI_TransmitReceive(s->bus, (uint8_t *)&tx, (uint8_t *)rx, 1, 1);
+    /* HAL uses millisecond ticks: one tick can expire during a normal word
+     * crossing SysTick. Two ticks retain a bounded full-tick opportunity. */
+    HAL_StatusTypeDef result = HAL_SPI_TransmitReceive(s->bus, (uint8_t *)&tx, (uint8_t *)rx, 1, 2);
     for (volatile unsigned i = 0; i < 60; ++i) { __NOP(); }
     HAL_GPIO_WritePin(s->cs_port, s->cs_pin, GPIO_PIN_SET);
     for (volatile unsigned i = 0; i < 170; ++i) { __NOP(); }
