@@ -99,7 +99,15 @@ static motion_result_t read_register(as5048a_t *s, uint16_t addr, uint16_t *data
     motion_result_t r = transfer(s, as5048a_read_command(addr), &ignored);
     if (r != MOTION_OK) return r;
     r = transfer(s, 0, &result); /* NOP clocks the response to the preceding read. */
-    return r == MOTION_OK ? as5048a_decode(result, data) : r;
+    if (r != MOTION_OK) return r;
+    /* The clear-error reply still carries EF (datasheet Fig. 25). Its cause
+     * bits are valid if parity is sound; ordinary reads must still reject EF. */
+    if (addr == 1) {
+        if (!data || !as5048a_even_parity(result)) return MOTION_COMM;
+        *data = result & 7;
+        return MOTION_OK;
+    }
+    return as5048a_decode(result, data);
 }
 motion_result_t as5048a_sample(as5048a_t *s, uint32_t now) {
     if (!s) return MOTION_INVALID;
