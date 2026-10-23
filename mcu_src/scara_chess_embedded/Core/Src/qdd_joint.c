@@ -150,7 +150,7 @@ static motion_result_t motor_feedback(const QDDJoint_t *j, uint32_t now, float *
     const moteus_result_t *r = &j->motor->result;
     if ((r->valid_fields & MOTEUS_FEEDBACK_REQUIRED) != MOTEUS_FEEDBACK_REQUIRED ||
         !isfinite(r->position) || !isfinite(r->velocity)) return MOTION_COMM;
-    if (r->fault || r->mode == MOTEUS_MODE_FAULT || r->mode == MOTEUS_MODE_TIMEOUT)
+    if (qdd_controller_faulted(r->mode, r->fault))
         return MOTION_DEVICE_FAULT;
     if (!joint_position(&j->config, r->position, rad) ||
         *rad < j->config.min_rad || *rad > j->config.max_rad) return MOTION_INVALID;
@@ -271,12 +271,12 @@ void qdd_tick(QDDJoint_t *j, uint32_t now)
             if (j->configured && !joint_position(&j->config, r->position, &j->measured_rad))
                 j->measured_rad = NAN;
             if (j->is_busy && r->mode == MOTEUS_MODE_POSITION) j->controller_position_seen = true;
-            if (r->fault || r->mode == MOTEUS_MODE_FAULT || r->mode == MOTEUS_MODE_TIMEOUT)
+            if (qdd_controller_faulted(r->mode, r->fault))
                 fail(j, MOTION_DEVICE_FAULT, now);
             if (j->stop_pending && j->motor->rx_count != j->stop_rx_count) {
                 uint8_t expected = j->config.stop_policy == QDD_STOP_COAST ? MOTEUS_MODE_STOPPED :
                     j->config.stop_policy == QDD_STOP_BRAKE ? MOTEUS_MODE_BRAKE : MOTEUS_MODE_POSITION;
-                if (r->mode == expected && r->fault == 0 &&
+                if (r->mode == expected && !qdd_controller_faulted(r->mode, r->fault) &&
                     now - j->stop_started_ms < j->config.feedback_timeout_ms) {
                     j->stop_pending = false; j->stop_acknowledged = true;
                 }
