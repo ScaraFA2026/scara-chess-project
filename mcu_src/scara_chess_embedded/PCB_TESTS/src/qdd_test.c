@@ -90,7 +90,7 @@ void qdd_test_init(bool blocking)
         format.accel_limit = MOTEUS_RES_FLOAT;
         moteus_set_command_resolution(motor, &format);
     }
-    printf("QDD %s test: IDs 1,2; targets -1,+1,0 rev; 0.05 rev/s; 0.10 Nm.\r\n",
+    printf("QDD %s test: IDs 1,2; targets -1,+1,0 rev; 0.05 rev/s; 2.0 Nm.\r\n",
            blocking ? "blocking" : "nonblocking");
 }
 

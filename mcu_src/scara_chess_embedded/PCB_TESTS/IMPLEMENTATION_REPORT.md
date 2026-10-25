@@ -215,7 +215,7 @@ Reuses the existing moteus driver for IDs 1 and 2. Select QDD_COMPONENT_TEST for
 nonblocking operation or QDD_BLOCKING_TEST alone for blocking CAN transactions.
 Both stop/acknowledge both motors first, then move each through absolute output
 targets -1, +1, 0 revolutions, one motor at a time. Speed is 0.05 rev/s (3 RPM),
-acceleration 0.10 rev/s² and torque 0.10 Nm. These are test defaults, not calibrated
+acceleration 0.10 rev/s² and torque 2.0 Nm. These are test defaults, not calibrated
 arm limits. Output units require the controller's existing rotor-to-output ratio
 to be correct. Starting outside [-1,+1] fails without starting the sequence.
 Five consecutive samples within 0.01 rev and 0.01 rev/s accept a target; reaching
@@ -254,8 +254,11 @@ The reported log showed position near -0.002 rev, mode 10 and a movement timeout
 This confirms feedback was arriving, but does not identify the physical reason
 for no motion. The original `run_fsm()` path calls `move_to_pos_non_block()`, then
 `qdd_send_pos_non_block()`, which sets velocity to zero and max torque to 2.0 Nm.
-The component test also uses zero velocity, but its initial torque cap is 0.10 Nm;
-insufficient torque remains a possible cause pending a bench comparison.
+The component test also uses zero velocity, but its initial torque cap was 0.10 Nm.
+At the user's request, the cap is now 2.0 Nm to match that previously working
+configuration; speed remains limited to 0.05 rev/s and acceleration to 0.10 rev/s².
+Insufficient torque remains a possible cause of the original result pending a
+bench comparison with the updated firmware.
 
 The original test adapter incorrectly put limits before the mode write, so the
 controller could discard those limits. That ordering and the zero padding are
