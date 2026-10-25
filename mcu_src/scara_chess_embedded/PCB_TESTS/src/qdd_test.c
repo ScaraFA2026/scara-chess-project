@@ -9,23 +9,45 @@ static QddTest test;
 static const float targets[] = {-1.0f, 1.0f, 0.0f};
 static volatile uint8_t expected_id;
 
+static HAL_StatusTypeDef send_frame(moteus_motor_t *motor, moteus_can_frame_t *frame)
+{
+    static const uint8_t lengths[] = {8, 12, 16, 20, 24, 32, 48, 64};
+    /* Fill the complete CAN-FD payload here; the reused transport pads with zero. */
+    for (unsigned i = 0; i < sizeof lengths; ++i) {
+        if (frame->len <= lengths[i]) {
+            memset(frame->data + frame->len, MOTEUS_OP_NOP, lengths[i] - frame->len);
+            frame->len = lengths[i];
+            motor->response_received = false;
+            return moteus_send_raw(motor, frame);
+        }
+    }
+    return HAL_ERROR;
+}
+
+static HAL_StatusTypeDef send_stop(moteus_motor_t *motor)
+{
+    moteus_can_frame_t frame;
+    if (moteus_build_stop_frame(&frame, motor->id, &motor->query_res) < 0) return HAL_ERROR;
+    return send_frame(motor, &frame);
+}
+
 static HAL_StatusTypeDef send_position(moteus_motor_t *motor, const moteus_position_cmd_t *command)
 {
     moteus_can_frame_t frame;
     int length = moteus_build_position_frame(&frame, motor->id, command,
                                             &motor->cmd_res, &motor->query_res);
     /* The existing serializer only implements registers 0x20..0x25.
-     * Prefix the three missing float registers using its encoding helpers. */
-    if (length < 0 || length > 50) return HAL_ERROR;
-    memmove(frame.data + 14, frame.data, length);
-    frame.data[0] = MOTEUS_OP_WRITE_FLOAT(3);
-    frame.data[1] = MOTEUS_REG_WATCHDOG_TIMEOUT;
-    moteus_encode_value(command->watchdog_timeout, 1, MOTEUS_RES_FLOAT, frame.data + 2);
-    moteus_encode_value(command->velocity_limit, 1, MOTEUS_RES_FLOAT, frame.data + 6);
-    moteus_encode_value(command->accel_limit, 1, MOTEUS_RES_FLOAT, frame.data + 10);
+     * Insert the missing registers AFTER its three-byte mode write: moteus
+     * clears the command fields when it receives that mode write. */
+    if (length < 3 || length > 50) return HAL_ERROR;
+    memmove(frame.data + 17, frame.data + 3, length - 3);
+    frame.data[3] = MOTEUS_OP_WRITE_FLOAT(3);
+    frame.data[4] = MOTEUS_REG_WATCHDOG_TIMEOUT;
+    moteus_encode_value(command->watchdog_timeout, 1, MOTEUS_RES_FLOAT, frame.data + 5);
+    moteus_encode_value(command->velocity_limit, 1, MOTEUS_RES_FLOAT, frame.data + 9);
+    moteus_encode_value(command->accel_limit, 1, MOTEUS_RES_FLOAT, frame.data + 13);
     frame.len = length + 14;
-    motor->response_received = false;
-    return moteus_send_raw(motor, &frame);
+    return send_frame(motor, &frame);
 }
 
 static void fail(const char *reason)
@@ -36,7 +58,7 @@ static void fail(const char *reason)
      * Each position command also carries a 200 ms controller watchdog. */
     for (unsigned i = 0; i < 2; ++i) {
         if (test.motors[i] != NULL) {
-            (void)moteus_begin_stop(test.motors[i]);
+            (void)send_stop(test.motors[i]);
         }
     }
     printf("QDD FAIL: %s (ID %u). Stop requested; reset to retry.\r\n",
@@ -111,9 +133,10 @@ static void accept_feedback(const moteus_result_t *result)
     }
     if (now - test.logged_at >= 1000) {
         test.logged_at = now;
-        printf("QDD ID %u position=%ld mrev velocity=%ld mrev/s mode=%u\r\n",
+        printf("QDD ID %u position=%ld mrev velocity=%ld mrev/s torque=%ld mNm voltage=%ld mV mode=%u\r\n",
                test.motor_index + 1, (long)(result->position * 1000),
-               (long)(result->velocity * 1000), result->mode);
+               (long)(result->velocity * 1000), (long)(result->torque * 1000),
+               (long)(result->voltage * 1000), result->mode);
     }
     bool settled = result->mode == MOTEUS_MODE_POSITION &&
         fabsf(result->position - targets[test.target_index]) <= 0.01f &&
@@ -159,7 +182,7 @@ void qdd_test_run(void)
     test.sent_at = HAL_GetTick();
     expected_id = motor->id;
     HAL_StatusTypeDef status = moving ?
-        send_position(motor, &command) : moteus_begin_stop(motor);
+        send_position(motor, &command) : send_stop(motor);
     if (status != HAL_OK) {
         fail("transmit");
         return;
@@ -220,7 +243,7 @@ void HAL_FDCAN_RxFifo0Callback(FDCAN_HandleTypeDef *can, uint32_t interrupts)
         if (!complete_reply(data, length) ||
             moteus_parse_response(data, length, &result) != MOTEUS_OK ||
             !isfinite(result.position) || !isfinite(result.velocity) ||
-            !isfinite(result.torque)) continue;
+            !isfinite(result.torque) || !isfinite(result.voltage)) continue;
         moteus_process_rx(&header, data, length);
         expected_id = 0; /* One reply per outstanding request. */
     }

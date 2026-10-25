@@ -4,7 +4,8 @@ All component tests require physical validation; host tests and compilation do n
 
 ## Software verification completed
 
-Four complete Arm GNU compile/link builds produced ELF, HEX and BIN artifacts:
+The initial sprint's four complete Arm GNU compile/link builds produced ELF, HEX
+and BIN artifacts (sizes before the QDD packet correction below):
 
 | Build | Text bytes | Data bytes | BSS bytes |
 | --- | ---: | ---: | ---: |
@@ -222,8 +223,11 @@ it at the torque cap is not guaranteed. Movement times out after 60 s per target
 
 The 200 ms controller watchdog, velocity and acceleration fields are explicitly
 enabled in the command format. Packet-level inspection found the existing serializer
-also omits those registers entirely. A small PCB_TESTS adapter prefixes their encoded
-values to the existing position packet; the driver library is left unchanged.
+also omits those registers entirely. A small PCB_TESTS adapter inserts their encoded
+values after the existing packet's mode write; the driver library is left unchanged.
+The mode write must come first because moteus clears its command fields on that
+write. The adapter pads both position and STOP packets with protocol NOP (0x50)
+to a valid CAN-FD payload length, avoiding the reused transport's zero padding.
 Both test modes use this packet, with either a bounded response wait or polling.
 CAN replies time out after 100 ms. Failures request STOP on both motors; lost CAN
 cannot confirm stopping. Reset to retry; no automatic recalibration or recovery.
@@ -240,11 +244,37 @@ main.c/.ioc now allocate the extended CAN filter required by moteus_can_init.
 Host simulation passed both sequencing modes, both motor IDs, target settling,
 frame size checks, timeout and controller-fault paths under ASan/UBSan. Actual
 movement, bus timing, torque, watchdog behavior and stopping require bench tests.
-Expected output includes targets, feedback in millirevolutions, reached messages,
+Expected output includes targets, feedback in millirevolutions, measured torque
+in millinewton-metres, supply voltage in millivolts, reached messages,
 then "QDD PASS: both sequences completed; both stopped."
 
-References: https://mjbots.github.io/moteus/protocol/registers/
-and https://mjbots.github.io/moteus/guides/configuration/
+### Follow-up: no-motion bench report
+
+The reported log showed position near -0.002 rev, mode 10 and a movement timeout.
+This confirms feedback was arriving, but does not identify the physical reason
+for no motion. The original `run_fsm()` path calls `move_to_pos_non_block()`, then
+`qdd_send_pos_non_block()`, which sets velocity to zero and max torque to 2.0 Nm.
+The component test also uses zero velocity, but its initial torque cap is 0.10 Nm;
+insufficient torque remains a possible cause pending a bench comparison.
+
+The original test adapter incorrectly put limits before the mode write, so the
+controller could discard those limits. That ordering and the zero padding are
+corrected in PCB_TESTS. The added torque/voltage output supports further diagnosis;
+these software fixes alone do not establish that physical motion is repaired.
+
+Run `python3 PCB_TESTS/host/check_qdd.py` from the embedded project directory to
+repeat the committed host regression with Clang and ASan/UBSan. It decodes actual
+command packets, models command reset on mode writes, verifies both motors and
+both sequencing modes, and exercises reply timeout and controller fault handling.
+It also reconstructs the previous bad ordering and zero padding to verify that
+the check catches them. It does not simulate motor dynamics or the HAL RX ISR.
+The regression passes under ASan/UBSan. Complete Arm GNU firmware builds also
+pass with QDD_COMPONENT_TEST and QDD_BLOCKING_TEST selected separately (buttons
+and OLED enabled); neither image has been flashed by the agent.
+
+References: https://mjbots.github.io/moteus/protocol/registers/,
+https://mjbots.github.io/moteus/protocol/can/ and the mode-write handling in
+https://github.com/mjbots/moteus/blob/main/fw/moteus_controller.cc.
 
 ## TMC2240 / two NEMA 14 channels
 
