@@ -18,7 +18,9 @@ New PCB test sources pass -Wall -Wextra -Werror on the ARM compiler. Existing
 moteus diagnostic-parser code emits a signed/unsigned comparison warning in the
 full build; that unrelated code is unchanged. CubeIDE Debug/Release include paths
 and the .ioc pin inventory were checked, but the CubeIDE GUI build was not run.
-Pin-label comparison against cd00f27 confirms PB10 is the only added assignment.
+PB10 was added for STEP_EF_EN during the test sprint. PC5 was subsequently added
+for EF_HALL; a property-by-property CubeMX comparison confirmed that this addition
+preserved every existing pin assignment and setting.
 
 Host simulations used AddressSanitizer and UndefinedBehaviorSanitizer for input
 debounce/decoding, AS5048A protocol/fault cases, both QDD sequence modes, actual
@@ -93,19 +95,19 @@ the entire sprint since cd00f27, including the earlier OLED and NeoPixel work.
 | Path | Change and reason |
 | --- | --- |
 | .cproject | Include PCB tests and added driver headers in Debug/Release; complete missing Release driver paths; exclude the four robot application source files from this test build |
-| Core/Inc/main.h | Add STEP_EF_EN definitions for PB10 |
+| Core/Inc/main.h | Add STEP_EF_EN definitions for PB10 and EF_HALL definitions for PC5 |
 | Core/Inc/stm32g4xx_it.h | Declare the NeoPixel DMA1 channel 2 IRQ handler (earlier LED feature) |
-| Core/Src/main.c | Select PCB startup/main-loop hook; establish 20 ms loop deadline; initialize LED timer/DMA; allocate one extended CAN filter; correct Hall inputs and DIR_J2 output; initialize both stepper enables disabled and configure PB10 |
+| Core/Src/main.c | Select PCB startup/main-loop hook; establish 20 ms loop deadline; initialize LED timer/DMA; allocate one extended CAN filter; correct Hall inputs and DIR_J2 output; initialize both stepper enables disabled and configure PB10; initialize PC5 as a Hall input with pull-up |
 | Core/Src/stm32g4xx_hal_msp.c | NeoPixel DMA linking/setup; PB6/PB7 pull-ups; CAN interrupt priority for coexistence with the LED refill deadline |
 | Core/Src/stm32g4xx_it.c | NeoPixel DMA IRQ routing and 1 ms pcb_tests_tick hook |
 | Core/Src/qdd_joint.c | Guard the original CAN RX callback with !PCB_TEST_MODE to avoid a duplicate callback when using the test receiver |
 | Core/Src/tmc2240_port.c | Guard the original single-driver transport with !PCB_TEST_MODE; test transport handles two chip selects and bounded failures |
 | Drivers/tmc2240_stm32/Inc/TMC2240.h | Increase the existing register-cache instance count from one to two |
-| scara_chess_embedded.ioc | Persist LED timer/DMA settings, encoder/Hall input pulls and modes, DIR_J2 output, CAN filter count/IRQ priorities, PA6 disabled initial level and new PB10 enable |
+| scara_chess_embedded.ioc | Persist LED timer/DMA settings, encoder/Hall input pulls and modes, DIR_J2 output, CAN filter count/IRQ priorities, PA6 disabled initial level, new PB10 enable and PC5 Hall input |
 | Drivers/as5048a_stm32/* | New adapted C AS5048A transport, license and provenance |
 | Drivers/neopixel_stm32/* | Earlier imported/adapted RGB PWM/DMA transport, license and provenance |
 
-Only PB10 was newly assigned. Existing pin identities were retained. The Hall and
+PB10 and PC5 were newly assigned. Existing pin identities were retained. The Hall and
 J2 direction changes correct electrical modes on their existing assigned pins.
 The LED DMA interrupt now has priority 0 and CAN priority 1; timer pulse-count
 interrupts use priority 2 in PCB_TESTS. The short SysTick hook retains priority 0.
@@ -208,6 +210,29 @@ the PCB/cabled sensors. A disconnected input reads RELEASED and is not detected
 as a wiring fault. Test each sensor with both magnet poles; it is unipolar.
 
 Reference: https://32840900.s21i.faiusr.com/61/1/ABUIABA9GAAgr4b4wgYot8Dw6Ac.pdf
+
+### End-effector zero reference
+
+PC5 is reserved as EF_HALL, a GPIO input with an internal pull-up, for a fourth
+active-low digital Hall sensor. It is STM32G474RET6 LQFP64 package pin 23 and
+NUCLEO-G474RE Morpho CN10 pin 6 through solder bridge SB3. No previous CubeMX
+assignment was moved. The firmware compile/link check passed after this addition.
+
+PC5 also has an Arduino D0 route through SB19 and an optional ST-LINK UART route
+through SB20. Reserve these aliases for the Hall signal: do not connect another
+driven signal to them. SB3 must connect PC5 to CN10 pin 6; keep SB20 and the
+PA3-to-D0 bridge SB22 open to preserve independence from the existing PA2/PA3
+terminal. Physical solder-bridge configuration and continuity have not been measured.
+
+This is a pin reservation and input initialization only, as requested. The existing
+three-sensor Hall test and comprehensive test do not exercise EF_HALL, and no new
+hardware test or homing routine was added. A future homing routine must establish
+the zero angle from this input, then count commanded steps using the actual motor
+step angle, microstep setting and transmission ratio. This single reference does
+not provide continuous position feedback or detect missed steps.
+
+Board reference: ST UM2505, Morpho connector and solder-bridge tables:
+https://www.st.com/resource/en/user_manual/dm00556337-stm32g4-nucleo64-boards-mb1367-stmicroelectronics.pdf
 
 ## QDD100 CAN and motion
 

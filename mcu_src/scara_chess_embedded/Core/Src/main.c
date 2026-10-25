@@ -799,7 +799,7 @@ static void MX_GPIO_Init(void)
   GPIO_InitStruct.Pull = GPIO_PULLUP;
   GPIO_InitStruct.Pin = J0_HALL_Pin;
   HAL_GPIO_Init(J0_HALL_GPIO_Port, &GPIO_InitStruct);
-  GPIO_InitStruct.Pin = J1_HALL_Pin | J2_HALL_Pin;
+  GPIO_InitStruct.Pin = J1_HALL_Pin | J2_HALL_Pin | EF_HALL_Pin;
   HAL_GPIO_Init(GPIOC, &GPIO_InitStruct);
 
   /* USER CODE END MX_GPIO_Init_2 */

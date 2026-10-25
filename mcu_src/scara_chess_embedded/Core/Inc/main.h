@@ -78,6 +78,8 @@ void Error_Handler(void);
 #define J2_HALL_GPIO_Port GPIOC
 #define J1_HALL_Pin GPIO_PIN_3
 #define J1_HALL_GPIO_Port GPIOC
+#define EF_HALL_Pin GPIO_PIN_5
+#define EF_HALL_GPIO_Port GPIOC
 #define LED_DATA_TIMER_Pin GPIO_PIN_1
 #define LED_DATA_TIMER_GPIO_Port GPIOA
 #define J0_HALL_Pin GPIO_PIN_4
