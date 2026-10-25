@@ -1,6 +1,16 @@
 # PCB test implementation notes
 
-All component tests require physical validation; host tests and compilation do not prove wiring.
+Host tests and compilation do not prove wiring. On 25 October 2026, the project
+owner reported successful individual and comprehensive testing of the available
+components, excluding digital Hall sensors and the electromagnet. Digital Hall
+sensors were unavailable. The buck converter was separately reported tested.
+
+The current PCB handoff is in pcb_handoff/SCARA_PCB_Designer_Handoff.docx, with
+matching LLM context in pcb_handoff/SCARA_PCB_LLM_Context.txt. It records the
+selected STM32G473RET6 and remaining hardware decisions. The firmware and .ioc
+still target STM32G474RET6; migration has not been performed. A local ST CubeMX
+database comparison verified matching names at all 64 physical package pins and
+G473 support for all 44 assigned physical-pin signals.
 
 ## Software verification completed
 
@@ -136,10 +146,11 @@ The exact electromagnet voltage/current/duty rating and the motor's rated phase
 current/step angle still need hardware confirmation. Neither guessed shaft
 distance nor a verified magnet energizing rating is claimed.
 
-Physical tests are all pending on the user's computer. In particular: encoder
-angle accuracy/magnet alignment, actual QDD gearing/calibration and motion,
-stepper rotation/current/thermal behavior, OLED appearance, LED signal integrity,
-Hall package pin order, and combined power/ground/noise behavior. Homing, Jetson
+The owner's later bench results supersede the original all-pending status.
+Unverified items still include encoder angle accuracy/magnet alignment, final
+arm calibration, rated-load stepper current/thermal behavior, measured LED/CAN
+signal integrity, digital Hall hardware and package pin order, the electromagnet,
+and final-PCB power/ground/noise margins. Homing, Jetson
 communication, chess logic, emergency-stop architecture and pick-and-place are
 outside this sprint. These bench tests do not establish PCB readiness by themselves.
 

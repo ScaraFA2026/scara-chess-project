@@ -1,0 +1,428 @@
+SCARA chess controller PCB design handoff
+
+ECE445 SCARA project  |  Prepared for the PCB designer  |  25 October 2026
+
+Build a controller PCB around the STM32G473RET6 in LQFP64 while preserving the signal assignments validated on the NUCLEO-G474RE. Connect the existing peripheral modules. This document gives the designer and a supporting LLM the project architecture, exact MCU connections, electrical interfaces, test evidence and remaining release decisions.
+
+
+Confirmed design decisions
+
+Item | Decision
+MCU | STM32G473RET6, 512 KB flash, 128 KB total SRAM. Preserve the current GPIO assignments.
+Modules | Use the existing OLED and AS5048A boards, two BigTreeTech TMC2240 V1.0 modules and Adafruit 5648 MOSFET module. Provide appropriate mounting or connectors.
+Power | One 24 V supply with separate 5 V and 3.3 V buck converters. External regulated rail inputs are acceptable.
+Distribution | Prefer distributing load power through the PCB. External load distribution is acceptable if simpler or faster; TMC2240 modules should remain accommodated on the PCB.
+Jetson link | Jetson USB to an mjbots USB-CAN-FD adapter, then the CAN bus.
+Designer discretion | Board geometry, connectors and routing implementation. The designer proposed PB11 ROCKER_SWITCH and must define its role.
+
+
+Evidence and limits
+
+The project owner reports that the individual tests and the comprehensive run worked for all available tested components. Digital Hall sensors were unavailable; neither Hall sensors nor the electromagnet were physically tested. The buck converter was separately tested by the owner. These reports do not establish waveform quality, rated-load operation, thermal margins or a complete robot demonstration.
+
+The firmware baseline is chud_ai_branch at f6b5827. Its CubeMX target is still STM32G474RET6. The G473 selection is a PCB decision; firmware migration and a G473 hardware run remain required. Local CubeMX database comparison found matching names at all 64 package pins and support for all 44 assigned physical-pin signals. This is a pin/peripheral check, not a completed migration.
+
+Reading order: architecture and parts; MCU pin maps; power and module wiring; test behavior and troubleshooting; release decisions; source index. The companion plain-text file contains the same substantive content for use in an LLM.
+
+
+
+Architecture and hardware inventory
+===================================
+
+The Jetson Orin Nano handles overhead-camera vision and inverse kinematics, and may later run a chess engine. The STM32 controls the low-level actuators and reads encoders and Hall inputs. The intended application will report completed sequences or errors to the Jetson. Jetson protocol integration, robot homing and pick-and-place behavior were outside this PCB test sprint.
+
+Two QDD100 joints provide planar motion. One NEMA 14 raises and lowers J2, and a second rotates the end effector. The electromagnet will pick up pieces. The nominal control-loop budget is 20 ms, or 50 Hz. SPI and timer work is divided to allow component tests to coexist.
+
+Component | Quantity | Selected hardware
+Planar joints | 2 | mjbots QDD100, CAN IDs 1 and 2; existing calibration assumed for the bench.
+Stepper channels | 2 | NEMA 14 motors with BigTreeTech TMC2240 V1.0 modules. Motor model intentionally unspecified.
+Displays | 3 | EastRising ER-OLEDM3.12-1W, 256 x 64 white grayscale, SSD1362 controller [S4].
+RGB LEDs | 90 pixels | Adafruit 2536, full 3 m strip at 30 LEDs/m [S5].
+LED buffer | 1 IC | SN74AHCT125N quad buffer, DIP-14 purchase listing; verify actual marking [S6].
+Buttons | 2 | 12 mm momentary push buttons, Amazon B0FM8QKSM1 [S7].
+Absolute encoders | 2 | ams AS5048A-ADAPTERBOARD assemblies [S8].
+User rotary encoder | 1 | Bourns PEC11R-4220F-S0024 with push switch [S9].
+Home inputs | 4 planned | J0, J1, J2 and EF. ALLECIN A3144/OH3144/AH3144E listing; digital sensors not available for testing [S10].
+CAN transceiver | 1 | Microchip MCP2558FD-H/SN, SOIC-8 [S11].
+Magnet switch | 1 | Adafruit 5648 MOSFET driver module [S12].
+Electromagnet | 1 planned | Amazon B0FCRTJ171 [S13]. Selected rating and duty cycle must be confirmed from the supplied item.
+Power conversion | 2 rails | 24 V to 5 V and 24 V to 3.3 V. Exact converter models/current ratings not supplied.
+
+Do not substitute a bare display panel for its module, a different TMC module footprint, or a 74HC125 for the specified AHCT buffer without checking the interface and footprint. Product links and technical sources are collected at the end.
+
+
+
+MCU connections for motion and communication
+============================================
+
+These are MCU package numbers, not Nucleo header numbers. GPIO names and net labels come from the repository. Physical numbers were checked against the installed ST CubeMX G473/G474 LQFP64 device databases and ST pin tables [S1, S2]. Preserve these assignments.
+
+Signal or connection | GPIO | LQFP64 pin | Function
+STEP_J2 | PC0 | 8 | TIM1_CH1, AF2; STEP output
+DIR_J2 | PC1 | 9 | GPIO output; direction
+STEP_J2_EN | PA6 | 20 | GPIO output; active-low EN
+CS_J2_SETUP | PC8 | 40 | GPIO output; active-low TMC CS
+STEP_EF | PA7 | 21 | TIM3_CH2, AF2; STEP output
+STEP_EF_DIR | PB2 | 26 | GPIO output; direction
+STEP_EF_EN | PB10 | 30 | GPIO output; active-low EN
+STEP_EF_CS | PA15 | 51 | GPIO output; active-low TMC CS
+SPI3_SCK | PC10 | 52 | AF6; shared OLED/TMC clock
+SPI3_MOSI | PC12 | 54 | AF6; MCU to OLED/TMC data
+SPI3_MISO | PB4 | 57 | AF6; TMC to MCU data
+FDCAN1_RX | PA11 | 45 | AF9; from transceiver RXD
+FDCAN1_TX | PA12 | 46 | AF9; to transceiver TXD
+SPI2_SCK | PB13 | 35 | AF5; encoder clock
+SPI2_MISO | PB14 | 36 | AF5; encoder to MCU data
+SPI2_MOSI | PB15 | 37 | AF5; MCU to encoder commands
+CS_J0_ENCODER | PC6 | 38 | GPIO output; encoder 1 select
+CS_J1_ENCODER | PC7 | 39 | GPIO output; encoder 2 select
+ELECTRO_MAGNET_TOGGLE | PB12 | 34 | GPIO output; active-high MOSFET command
+
+
+Default levels and shared buses
+
+Stepper EN signals must be HIGH to disable the drivers, independently for J2 and EF. Recommend external pull-ups so reset-time high-impedance MCU pins also leave them disabled. Recommend a pull-down on PB12 so the magnet command stays OFF during reset, and pull-ups on chip selects. Confirm these additions against the modules rather than assuming firmware initialization protects the power-up interval.
+
+SPI3 is shared by three OLEDs and two TMC2240s. Give each device its own CS. SPI2 is shared by the two AS5048A boards. Do not connect the SPI2 and SPI3 nets together. Match the modules by signal name and orientation, not by the apparent left/right position of header pins.
+
+
+
+MCU connections for displays inputs and debug
+=============================================
+
+Signal or connection | GPIO | LQFP64 pin | Function
+CS_SCREEN1 | PC9 | 41 | Active-low OLED 1 chip select
+CS_SCREEN2 | PA8 | 42 | Active-low OLED 2 chip select
+CS_SCREEN3 | PA9 | 43 | Active-low OLED 3 chip select
+OLED_DC | PA10 | 44 | Shared display data/command
+OLED_RST | PC11 | 53 | Shared display reset
+LED_DATA_TIMER | PA1 | 13 | TIM2_CH2, AF1; into AHCT buffer
+BUTTON1 | PB0 | 24 | Input, pull-up; press shorts to GND
+BUTTON2 | PB1 | 25 | Input, pull-up; press shorts to GND
+ROT_A_GPIO | PB6 | 59 | TIM4_CH1 AF2; test samples level
+ROT_B_GPIO | PB7 | 60 | TIM4_CH2 AF2; test samples level
+ROT_BTN | PB5 | 58 | Input, pull-up; switch to GND
+J0_HALL | PA4 | 18 | Active-low digital Hall input
+J1_HALL | PC3 | 11 | Active-low digital Hall input
+J2_HALL | PC2 | 10 | Active-low digital Hall input
+EF_HALL | PC5 | 23 | Active-low input; newly reserved home
+ROCKER_SWITCH | PB11 | 33 | Reserved GPIO input; purpose TBD
+LPUART1_TX | PA2 | 14 | AF12; 3.3 V serial TX
+LPUART1_RX | PA3 | 17 | AF12; 3.3 V serial RX
+T_SWDIO | PA13 | 49 | SWD programming/debug data
+T_SWCLK | PA14 | 50 | SWD programming/debug clock
+T_SWO | PB3 | 56 | Optional trace output
+
+EF_HALL is initialized with an internal pull-up, but is not read by the existing Hall or comprehensive tests. It reserves the zero-reference input for future homing. STEP_EF_EN and EF_HALL were the two newly assigned GPIOs during this work.
+
+For the Nucleo bench only: STEP_EF_EN is PB10 at Morpho CN10 pin 25 / Arduino D6. EF_HALL is PC5 at CN10 pin 6 through SB3. PC5 has Arduino D0 and optional UART routes; preserve the documented solder-bridge separation from PA3. Those Nucleo routing bridges are not requirements for the bare-MCU PCB [S3].
+
+
+
+Standalone MCU and firmware migration
+=====================================
+
+
+Physical support connections
+
+Connection | LQFP64 pin numbers | Designer action
+VDD | 16, 32, 48, 64 | 3.3 V; local bypass capacitors at each supply pair.
+VSS | 15, 31, 47, 63 | Ground plane with short return paths.
+VDDA / VSSA / VREF+ | 29 / 27 / 28 | Provide valid analog/reference supply connections even when ADCs are unused. Follow ST guidance.
+VBAT | 1 | Define the supply connection if no backup battery is fitted.
+PG10-NRST | 7 | Reset circuit and access at the SWD connector.
+PB8-BOOT0 | 61 | Defined boot configuration; do not leave boot behavior to chance.
+PF0 / PF1 | 5 / 6 | Reserved HSE pins; do not repurpose without a clock review.
+PC14 / PC15 | 3 / 4 | Reserved LSE pins; confirm whether a crystal is needed.
+PC13 / PA5 | 2 / 19 | Nucleo user-button / LED functions; existing board-support code may reference them.
+
+Use the exact STM32G473RET6 LQFP64 symbol and land pattern. Follow ST AN5093 and the selected device datasheet for bypassing, analog supply, boot and reset implementation [S1, S14]. Do not treat a pinout screenshot as the complete MCU support schematic.
+
+
+Migration checklist
+
+The checked-in .ioc still selects the NUCLEO-G474RE and STM32G474RET6. Select STM32G473RET6 in a migration copy, retain all assignments in this document, and review generated clock, DMA and interrupt settings. Update the device macro, startup file and linker configuration for G473. The chip retains the used peripheral mappings; it does not provide HRTIM, which these tests do not use.
+
+Current SystemClock_Config uses the internal HSI with PLL to obtain 170 MHz. No external Nucleo clock is required by that function. However, oscillator pins remain reserved in CubeMX. Validate CAN clock accuracy and margins for the finished board; any clock-source change requires firmware timing review.
+
+Replace the Nucleo BSP dependencies for LEDs, button and COM initialization as needed. Bring out SWDIO, SWCLK, NRST, GND and 3.3 V target reference for an external ST-LINK. Provide PA2 TX, PA3 RX and GND for a 3.3 V USB-UART adapter. A bare STM32 will not recreate the Nucleo ST-LINK virtual COM port automatically. USB device pins PA11/PA12 are already used for CAN.
+
+Rebuild and repeat applicable tests after migration. The local database audit verified 64 matching package-pin names and all 44 configured physical-pin signals, including PC5. It did not regenerate firmware, validate every clock/resource choice in the GUI, or test a physical G473.
+
+
+
+Power distribution and actuator connections
+===========================================
+
+Prefer a 24 V input and PCB power distribution, with two external buck-generated rails accepted at 5 V and 3.3 V inputs. If routing QDD or other load currents through the PCB would delay or complicate fabrication, external distribution is permitted. Keep the TMC2240 module sockets and control signals on the PCB. Draw the chosen return-current paths explicitly.
+
+Rail | Loads or use | Sizing and routing decision
+24 V | QDD power, both TMC VM inputs; magnet only if its selected rating is 24 V | Size connectors, copper and protection for the actual peak/continuous loads. The bench supply limit is not the design current.
+5 V | NeoPixel strip, AHCT buffer, CAN VDD; proposed Hall sensor supply | 90 RGB pixels can justify a conservative 5.4 A LED-only budget at 60 mA/pixel. Add other loads and margin, or document a lower enforced limit [S15].
+3.3 V | MCU, CAN VIO, TMC VIO, OLED modules and selected encoder supply scheme | Size from the final BOM and display operating conditions. Converter model and rated output current are not documented.
+Ground | Common logic reference and power returns | Keep motor and LED current paths from creating large voltage drops in MCU/sensor returns. Provide adjacent ground pins on signal connectors.
+
+
+TMC2240 mounting and supplies
+
+Use the exact BigTreeTech TMC2240 V1.0 module footprint and pin drawing [S16], with orientation/pin 1 marked. VM receives motor power; VIO receives 3.3 V logic power. Connect both module ground connections. Route STEP, DIR, EN, CS, SDI, SDO and SCK as listed in the pin map. Provide motor coil A/B connections and accommodate the heatsink. DIAG is not assigned or used by these tests.
+
+If VM arrives through external wiring, the module still needs a deliberate VM entry and power return. Never put 24 V on VIO or an STM32 signal. Do not tie the independent J2 and EF EN nets together. Add appropriate local motor-supply bulk capacitance and protection, considering capacitors already on the module and its manufacturer guidance. Motor current settings remain an application adjustment, not a rating inferred from NEMA frame size.
+
+
+Electromagnet and MOSFET
+
+PB12 commands Adafruit 5648. The module has an active-high low-side switch and built-in flyback diode; its stated load rating is 1.5 A continuous, 3 A peak, with a 3–30 V supply range [S12]. Connect its control ground to MCU ground and feed its power input from the magnet’s rated supply. Its switched output is a load return, not a general ground net.
+
+Amazon B0FCRTJ171 identifies the selected magnet purchase. Its rating and permissible duty cycle still require confirmation from the actual item or primary product documentation. Do not equate the driver’s ratings with the magnet’s ratings. If confirmed as 24 V, 2.5 W, nominal steady current would be 2.5/24 = 0.104 A; this conditional estimate does not validate holding force, heating or release time.
+
+
+
+CAN connection and shared SPI interfaces
+========================================
+
+
+CAN topology and transceiver
+
+Intended bus participants are the Jetson through its mjbots USB-CAN-FD adapter, the STM32 through MCP2558FD-H/SN, and QDD controllers with IDs 1 and 2. The Jetson application protocol is deferred. Keep one controlled CAN backbone with short stubs and a termination plan for its two physical ends; do not install a fixed 120 ohm resistor at every node. Provide selectable PCB termination. Check the actual adapter/controller termination configuration [S11, S17].
+
+MCP2558FD SOIC pin | Connect to
+1 TXD | PA12, FDCAN1_TX
+2 VSS | Common ground
+3 VDD | 5 V with local bypassing
+4 RXD | PA11, FDCAN1_RX
+5 VIO | 3.3 V with local bypassing
+6 CANL | CANL bus
+7 CANH | CANH bus
+8 S | Defined LOW for normal transmit/receive; HIGH selects silent mode
+
+No GPIO is allocated for the transceiver S input. Provide a defined normal-mode connection rather than leaving it floating. Route CAN as a differential pair with an appropriate cable/connector and protection strategy. Firmware uses CAN FD with bit-rate switching: 1 Mbit/s arbitration and 5 Mbit/s data. Check the adapter and both controllers against those settings. The transceiver supports these rates [S11].
+
+
+SPI2 for AS5048A boards
+
+SPI2 uses PB13 SCK, PB15 MOSI and PB14 MISO, with PC6/PC7 CS. Configuration is mode 1, 16-bit transfers, approximately 2.656 MHz. Connect all four SPI signals. MOSI tied HIGH for angle-only readout is incompatible with the non-magnetic communication test.
+
+Prefer the documented 3.3 V supply configuration for each adapter: follow its schematic and the AS5048 supply instructions, including tying its VDD5V and VDD3V nodes together to 3.3 V in that mode. Alternatively, 5 V operation uses the internal regulator and its required bypassing; do not drive the regulator output from an independent supply. Verify the actual adapter revision/header orientation [S8, S18].
+
+
+SPI3 for displays and TMC2240
+
+SPI3 runs mode 3, 8-bit transfers, approximately 2.656 MHz. SCK and MOSI fan out to the three OLEDs and two drivers; each has an independent CS. MISO is used by the two TMC2240s. Keep unselected devices deselected and confirm they release MISO. The OLED reset and DC nets are shared. TMC register reads require a request and a subsequent response transfer; a logic analyzer should not interpret the first response alone as the requested register.
+
+
+
+Displays LEDs buttons and Hall inputs
+=====================================
+
+
+Display module connections
+
+Use three ER-OLEDM3.12-1W modules with SSD1362 and a 3.3 V supply. Configure each for 4-wire SPI; the manufacturer lists 8080 parallel as the default [S4]. Route SCK and MOSI to the module’s documented serial clock/data pins, plus its own CS and the shared DC/reset. Verify the exact mode-selection bridges and physical connector numbering against the delivered board before drawing a footprint. The tested firmware uses the existing oled/U8g2 library.
+
+
+NeoPixel signal and power
+
+PA1 feeds one channel of SN74AHCT125N, powered from 5 V. For channel 1 of the DIP-14 device: pin 14 is VCC, pin 7 GND, pin 1 /OE, pin 2 input and pin 3 output. Hold /OE LOW to enable the channel; connect its output to the strip DIN end. Provide local bypassing and defined unused inputs/enables. AHCT accepts a 3.3 V HIGH input at a 5 V supply [S6].
+
+Follow Adafruit’s wiring guidance: a 300–500 ohm series resistor near the first pixel data input and 500–1000 uF bulk capacitance at the strip power input are recommended. Plan power injection and wire sizing for the full 3 m strip [S15]. Current tests use brightness 25/255; that software setting does not establish a worst-case power rating.
+
+The current timer/DMA encoding uses approximately 1.253 us per bit, HIGH times of 0.353 us for zero and 0.700 us for one, GRB order, and a reset LOW exceeding 300 us. These are software-derived values, not measured waveforms. Test signal levels and timing after the buffer on the finished PCB.
+
+
+Buttons and rotary encoder
+
+Both push buttons connect their GPIO to ground when pressed; their inputs use pull-ups and 20 ms software debounce. They report a press edge once per press. The combined display toggles its own ON/OFF status on each event; the button driver itself does not latch a toggle.
+
+The rotary encoder A/B contacts connect to PB6/PB7 with their common at ground; its switch uses PB5 and ground. Pull-ups are required. A 1 ms software sampler checks valid quadrature sequences and cancels reversals from bounce; the switch has 20 ms debounce. The selected Bourns part has 24 pulses and 24 detents [S9]. The test does not start TIM4 counting, despite retaining those alternate-function pin assignments.
+
+
+Four digital Hall inputs
+
+Plan connectors carrying sensor power, ground and signal for J0 PA4, J1 PC3, J2 PC2 and EF PC5. For a confirmed AH3144E open-collector sensor, use a 5 V supply and pull its output up to 3.3 V; external 4.7k–10k pull-ups are proposed for PCB/cabled use. Confirm actual marking and package orientation: the Amazon listing mixes part names [S10]. No digital Hall sensor has been bench-validated.
+
+J0/J1/J2 software reports debounced magnet detection/release. EF_HALL currently reserves only the input. Future homing must define the magnet position, edge/direction, approach speed and offset. After zeroing, angle is inferred from counted steps, microstep setting and gearing; one Hall reference does not detect missed steps continuously.
+
+
+
+Test selection and expected observations
+========================================
+
+Select tests with numeric 0/1 flags in PCB_TESTS/include/tests.h and keep PCB_TEST_MODE=1. Firmware uses #if, so zero disables a flag. Clean/rebuild after changing flags; do not flash tracked Debug output as though it were newly built. Test flag edits in the local checkout may differ from the committed defaults.
+
+Flag or test | Successful observation | Evidence and limits
+BUTTON_COMPONENT_TEST | One Button 1 Pressed or Button 2 Pressed per press. | Reported working; holding does not repeat.
+OLED_COMPONENT_TEST | Screen 1, Screen 2 and Screen 3 on corresponding modules. | Reported working; shared reset/DC and separate selects.
+LED_COMPONENT_TEST | All 90 pixels cycle red, green, blue, white and off; matching prints. | Reported working; no scope measurements supplied.
+ROTARY_COMPONENT_TEST | CW/CCW count changes and one switch event per press. | Reported working; software filtering at 1 ms.
+AS5048A_COMPONENT_TEST | SPI PASS for both encoders with stored zero-register values. | Reported working; angle accuracy and magnet alignment NOT tested.
+HALL_COMPONENT_TEST | Initial J0/J1/J2 states and MAGNET DETECTED / RELEASED. | Not physically tested; EF_HALL is not included.
+STEPPER_J2_COMPONENT_TEST | SPI PASS, 256 pulses DIR=0 then 256 DIR=1, disabled afterward. | Reported working with shaft motion.
+STEPPER_EF_COMPONENT_TEST | Same sequence using EF CS/EN/DIR/STEP pins. | Reported working. Earlier bench setup reused the J2 motor/driver; two installed units under load not established.
+QDD_COMPONENT_TEST | IDs 1/2 complete -1,+1,0 rev targets and confirmed stopping. | Reported working; low-speed loose-bench motion, not arm calibration.
+QDD_BLOCKING_TEST | Same QDD sequence using bounded blocking reply waits. | Separate mode; up to 100 ms blocking, incompatible with comprehensive mode.
+MAGNET_COMPONENT_TEST | One ON/OFF pulse, nominally 100 ms after a startup delay. | Not physically tested; PB12 command success alone would not prove load operation.
+COMPREHENSIVE_TEST | Combined prints; button ON/OFF and LED color on all displays; loop stats. | Owner reports working for available components; Hall and magnet hardware excluded from validation.
+
+Comprehensive mode automatically includes buttons, OLEDs, LEDs, rotary, both AS5048As, the three original Hall software inputs, QDD nonblocking and J2 stepper. EF stepper and magnet require their own flags. Disconnected Hall inputs can read RELEASED without proving sensor wiring. A passing comprehensive run does not imply that these optional or unavailable loads were exercised.
+
+
+
+Motion behavior and debugging history
+=====================================
+
+
+QDD movement and stop confirmation
+
+Each motor moves separately through absolute output targets -1, +1 and 0 revolutions. Limits are 0.05 rev/s, 0.10 rev/s squared and 2.0 Nm, with a 200 ms watchdog. Position commands use velocity zero plus separate velocity/acceleration limits. Five settled replies within 0.01 rev and 0.01 rev/s accept a target; feedback timeout is 100 ms and movement timeout is 60 s. These are bench parameters, not final arm limits.
+
+An early 0.10 Nm test cap was below the previously working run_fsm configuration; it was restored to 2.0 Nm with the owner’s approval. Test packet construction was corrected so limit registers follow the mode write and CAN-FD padding uses protocol NOP bytes. These firmware issues must not be mistaken for proof of a PCB fault.
+
+A first STOP query could still report the preceding mode even when the motor physically stopped. The test now makes bounded repeated STOP/query transactions, up to three non-STOPPED replies, and requires confirmed STOPPED feedback. Physical stopping and a received acknowledgment are different observations.
+
+
+CAN intermittent behavior
+
+Each motor was detectable and could rotate when connected directly to the mjbots adapter, while the breadboard bus sometimes failed discovery. Motor 1 later ran without an intentional change. This localizes suspicion to the assembled bus, supplies, connectors or topology, but the exact cause was not established. Include accessible CANH/CANL, TXD/RXD and power test points; check termination, continuity, grounds and S input before concluding the motors are defective.
+
+The tview plot used a 1e-5 axis multiplier. Its apparent -1.5 to -3.0 changes were tiny fractions of a revolution, not multi-revolution jumps. Inspect units and scale before diagnosing encoder noise.
+
+
+Stepper behavior and power lessons
+
+Both tests use 500 Hz STEP bursts of 256 pulses in each direction, 16 microsteps, SpreadCycle and explicit driver disable between bursts. Current setup uses GLOBALSCALER=148, IRUN=31 and IHOLD=16; these are tested software settings, not approved final motor ratings. Pulse completion proves a counted command sequence. Successful mechanical motion still requires observation or feedback.
+
+At a 24 V setting and 0.5 A supply limit, the bench voltage reportedly collapsed to about 3 V. Current limiting or another supply/load fault can cause that behavior; no exact root cause was proven. Later the J2 sequence worked. The PCB supply must be sized for simultaneous loads, startup and transients, rather than the successful single-channel bench limit.
+
+EF startup once reported IOIN=0x4001342C: SPI transfer and version 0x40 passed, but EN read LOW when disabled HIGH was expected. Check the physical connection from PB10 to EF EN and remove any previous PA6 connection when reusing a driver. The owner subsequently reported the EF test passed; the final physical correction was not specified.
+
+
+
+Software reference and PCB release decisions
+============================================
+
+
+Repository and integration
+
+Repository: https://github.com/ScaraFA2026/scara-chess-project
+Working branch: chud_ai_branch only. Firmware evidence baseline: f6b5827. Embedded project: mcu_src/scara_chess_embedded. Do not switch branches or push elsewhere for this sprint.
+
+Use scara_chess_embedded.ioc for assignments, Core/Inc/main.h for labels, Core/Src/main.c and stm32g4xx_hal_msp.c for actual initialization, and PCB_TESTS/src/tests.c for dispatch. The test implementation can override timer or GPIO setup at runtime; CubeMX values alone do not describe every test waveform. IMPLEMENTATION_REPORT.md is historical detail; this handoff supersedes its earlier statement that all physical tests were pending.
+
+The project reuses oled/U8g2, moteus_stm32 and tmc2240_stm32. Added drivers are as5048a_stm32 and neopixel_stm32, with licenses/provenance in their folders. Core changes include the test-loop hooks, IRQ/DMA support, CAN filter setup, input modes, PB10 enable and PC5 Hall input. Four unfinished robot sources were excluded from the test build. Returning to full robot firmware requires a separate integration task.
+
+For a command-line build from the embedded project folder: python3 PCB_TESTS/build.py. Supply --cc with the Arm GNU compiler path if needed. This builds but does not flash. After migration, update that build path/configuration for the selected device too. On the Nucleo, open the ST-LINK serial port at 115200 baud, 8N1, no flow control. On the new PCB use the external 3.3 V UART interface; discover the actual port rather than hard-code a previous macOS device name.
+
+
+Decisions to resolve before fabrication
+
+Owner | Required decision or check
+PCB designer | Confirm G473 symbol/footprint and compare every net against the pin maps. Review standalone reset, boot, power and debug circuitry.
+PCB designer | Define PB11 ROCKER_SWITCH purpose, polarity, wiring and any relationship to power isolation. It is not an implemented emergency stop.
+PCB designer | Choose on-board versus external high-current distribution, connector current ratings, protection, copper and return paths. Preserve on-board TMC module accommodation.
+Designer and team | Confirm 24 V supply and both buck converter ratings against the simultaneous load budget; the owner’s buck test has no recorded load/thermal conditions.
+Designer and team | Confirm Hall part/package, magnet voltage/power/duty cycle, module revisions, connector pin numbering, OLED SPI straps and AS5048 supply configuration.
+Firmware owner | Migrate to G473, rebuild, and validate on the new hardware. Implement EF homing and the eventual Jetson/application behavior separately.
+Team | Record physical Hall and electromagnet results when available; check scope waveforms, concurrent motor loads and temperature on the assembled PCB.
+
+
+
+Using this document with an LLM
+===============================
+
+Paste the companion text file into the LLM together with the current schematic, BOM and CubeMX file when available. This document is project context, not a substitute for checking component datasheets and the actual schematic. The following prompt can be copied directly.
+
+
+Suggested starting prompt
+
+You are assisting the PCB designer for this ECE445 SCARA controller. Use the confirmed project decisions and pin maps in this handoff. Preserve the STM32G473RET6 LQFP64 signal assignments. Integrate the specified modules, and distinguish user-reported bench results from untested hardware and new recommendations. Do not infer Hall or electromagnet validation from the comprehensive test. Do not assume a Nucleo connector number is an MCU package pin.
+
+For each proposed schematic connection, identify the signal name, direction, voltage domain, exact part/package and supporting source. Check peripheral alternate functions and module orientation. Flag missing electrical ratings instead of inventing them. Treat firmware-controlled idle levels separately from reset-time hardware defaults. Ask the designer to decide the rocker-switch function and high-current distribution. Explain any proposed pin change and wait for project approval before adopting it.
+
+Review the design in this order: MCU support and programming; 24 V/5 V/3.3 V power; motor-module sockets; CAN topology/transceiver; shared SPI and chip selects; displays and LEDs; buttons/rotary/Hall inputs; magnet switch; connector/footprint audit. Return concrete schematic findings and unresolved decisions, with source links. Do not declare fabrication readiness merely because the component tests passed.
+
+
+Useful follow-up queries
+
+Compare my schematic netlist against the MCU pin maps and report missing nets, unintended shared nets and voltage-domain errors.
+
+Check these two BigTreeTech module sockets against the exact V1.0 manufacturer drawing, including VM, VIO, grounds, EN, SPI and motor phases.
+
+Review the CAN backbone and termination placement, including the USB adapter, both QDD controllers and the PCB transceiver.
+
+Calculate a power budget from the actual supply, buck, motor and LED ratings. Separate continuous load, simultaneous peak load, connector rating and thermal assumptions.
+
+Identify which checks require physical measurements on the final PCB and which can be completed from the schematic and datasheets.
+
+
+Handoff boundary
+
+The completed bench work establishes useful evidence for component interfaces and the assigned pins. It does not establish calibrated SCARA geometry, closed-loop stepper position, camera/IK performance, autonomous chess play, hardware emergency stopping, or production-level electrical reliability. Digital Hall sensors and the electromagnet remain untested. Preserve these distinctions when the design is discussed or revised.
+
+
+
+Sources and document traceability
+=================================
+
+Sources were consulted during the sprint and handoff preparation. Product links identify purchased hardware; use manufacturer documents for electrical limits. The local CubeMX database audit used STM32G473R(B-C-E)Tx.xml and STM32G474R(B-C-E)Tx.xml, database version V3.0, and found 64 matching package-pin names plus support for the 44 assigned physical-pin signals. No full G473 firmware migration was performed.
+
+[S1] ST STM32G473 datasheet DS12712
+https://www.st.com/resource/en/datasheet/stm32g473re.pdf
+
+[S2] ST STM32G474 datasheet DS12288
+https://www.st.com/resource/en/datasheet/stm32g474re.pdf
+
+[S3] ST NUCLEO G4 board manual UM2505
+https://www.st.com/resource/en/user_manual/dm00556337-stm32g4-nucleo64-boards-mb1367-stmicroelectronics.pdf
+
+[S4] EastRising ER OLEDM3 12 module and datasheet
+https://www.buydisplay.com/white-grayscale-3-12-inch-oled-display-module-256x64-arduino-raspberry-pi
+https://www.buydisplay.com/download/manual/ER-OLEDM3.12-1_Datasheet.pdf
+
+[S5] Adafruit 2536 NeoPixel strip
+https://www.adafruit.com/product/2536
+
+[S6] AHCT buffer purchase and TI documentation
+https://www.amazon.com/dp/B08R6BCSYC
+https://www.ti.com/product/SN74AHCT125
+
+[S7] Momentary button purchase
+https://www.amazon.com/dp/B0FM8QKSM1
+
+[S8] ams AS5048A adapter board purchase and manual
+https://www.digikey.com/en/products/detail/ams-osram-usa-inc/AS5048A-ADAPTERBOARD/3188612
+https://look.ams-osram.com/m/d6b55afbdfe4b3d0/original/AS5048_UG000223_1-00.pdf
+
+[S9] Bourns encoder purchase and datasheet
+https://www.digikey.com/en/products/detail/bourns-inc/PEC11R-4220F-S0024/4499660
+https://www.bourns.com/docs/product-datasheets/pec11r.pdf
+
+[S10] Digital Hall purchase and AH3144E reference
+https://www.amazon.com/dp/B0CZ6QXMZ2
+https://32840900.s21i.faiusr.com/61/1/ABUIABA9GAAgr4b4wgYot8Dw6Ac.pdf
+
+[S11] Microchip MCP2558FD purchase and datasheet
+https://www.digikey.com/en/products/detail/microchip-technology/MCP2558FD-H-SN/6009302
+https://ww1.microchip.com/downloads/aemDocuments/documents/OTH/ProductDocuments/DataSheets/20005533A.pdf
+
+[S12] Adafruit MOSFET driver 5648
+https://www.adafruit.com/product/5648
+
+[S13] Selected electromagnet purchase
+https://www.amazon.com/dp/B0FCRTJ171?th=1
+
+[S14] ST hardware design guide AN5093
+https://www.st.com.cn/resource/en/application_note/dm00442716-getting-started-with-stm32g4-series--hardware-development-boards-stmicroelectronics.pdf
+
+[S15] Adafruit NeoPixel power and wiring guidance
+https://learn.adafruit.com/adafruit-neopixel-uberguide/powering-neopixels
+
+[S16] BigTreeTech TMC2240 manufacturer hardware drawings
+https://github.com/bigtreetech/BIGTREETECH-Stepper-Motor-Driver/tree/master/TMC2240/Hardware
+https://www.fabreeko.com/products/bigtreetech-tmc2240-v1-0?variant=44173523386623
+
+[S17] mjbots CAN termination reference
+https://github.com/mjbots/power_dist/blob/main/docs/reference.md
+
+[S18] ams AS5048 device datasheet
+https://look.ams-osram.com/m/287d7ad97d1ca22e/original/AS5048-DS000298.pdf
