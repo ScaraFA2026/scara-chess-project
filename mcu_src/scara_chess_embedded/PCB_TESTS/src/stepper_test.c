@@ -37,9 +37,19 @@ static void fail(const char *reason)
 static bool input_matches(unsigned id, bool enabled, unsigned dir)
 {
     uint32_t input = tmc2240_readRegister(id, TMC2240_IOIN);
-    return stepper_test_spi_ok(id) && (input >> 24) == 0x40 &&
+    bool spi_ok = stepper_test_spi_ok(id);
+    bool matches = spi_ok && (input >> 24) == 0x40 &&
         !!(input & TMC2240_DRV_ENN_MASK) == !enabled &&
         !!(input & TMC2240_DIR_MASK) == !!dir;
+    if (!matches) {
+        stop(&channels[0]);
+        stop(&channels[1]);
+        printf("Stepper %s IOIN=0x%08lX SPI_transfer=%s VERSION=0x%02lX EN=%u DIR=%u; expected VERSION=0x40 EN=%u DIR=%u\r\n",
+               channels[id].name, (unsigned long)input, spi_ok ? "OK" : "FAIL",
+               (unsigned long)(input >> 24), !!(input & TMC2240_DRV_ENN_MASK),
+               !!(input & TMC2240_DIR_MASK), !enabled, !!dir);
+    }
+    return matches;
 }
 
 static bool configure(unsigned id)
@@ -55,12 +65,21 @@ static bool configure(unsigned id)
     tmc2240_fieldWrite(id, TMC2240_MRES_FIELD, 4);        /* 16 microsteps. */
     tmc2240_fieldWrite(id, TMC2240_TOFF_FIELD, 5);
     /* Read real readable registers, not the cache of write-only registers. */
-    if (tmc2240_fieldRead(id, TMC2240_GLOBALSCALER_FIELD) != STEPPER_TEST_GLOBALSCALER ||
-        tmc2240_fieldRead(id, TMC2240_MRES_FIELD) != 4 ||
-        !stepper_test_spi_ok(id)) return false;
+    uint32_t scaler = tmc2240_fieldRead(id, TMC2240_GLOBALSCALER_FIELD);
+    uint32_t microsteps = tmc2240_fieldRead(id, TMC2240_MRES_FIELD);
+    if (scaler != STEPPER_TEST_GLOBALSCALER || microsteps != 4 || !stepper_test_spi_ok(id)) {
+        printf("Stepper %s configuration: GLOBALSCALER=%lu (expected %u), MRES=%lu (expected 4), SPI_transfer=%s\r\n",
+               motor->name, (unsigned long)scaler, STEPPER_TEST_GLOBALSCALER,
+               (unsigned long)microsteps, stepper_test_spi_ok(id) ? "OK" : "FAIL");
+        return false;
+    }
     /* Reset, register-reset and undervoltage flags are set at normal power-up.
      * Clear once after setup; later assertions are treated as real failures. */
     tmc2240_writeRegister(id, TMC2240_GSTAT, 0x1f);
+    if (!stepper_test_spi_ok(id)) {
+        printf("Stepper %s: SPI transfer failed while clearing GSTAT.\r\n", motor->name);
+        return false;
+    }
     TIM_OC_InitTypeDef pwm = {0};
     pwm.OCMode = TIM_OCMODE_PWM2;
     pwm.Pulse = 1000;
@@ -71,7 +90,10 @@ static bool configure(unsigned id)
     motor->timer->Instance->ARR = 1999;
     motor->timer->Instance->CR1 &= ~TIM_CR1_OPM;
     if (id == 0) motor->timer->Instance->RCR = 0;
-    if (HAL_TIM_PWM_ConfigChannel(motor->timer, &pwm, motor->channel) != HAL_OK) return false;
+    if (HAL_TIM_PWM_ConfigChannel(motor->timer, &pwm, motor->channel) != HAL_OK) {
+        printf("Stepper %s: PWM channel configuration failed.\r\n", motor->name);
+        return false;
+    }
     IRQn_Type irq = id == 0 ? TIM1_UP_TIM16_IRQn : TIM3_IRQn;
     HAL_NVIC_SetPriority(irq, 2, 0);
     HAL_NVIC_EnableIRQ(irq);

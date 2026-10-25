@@ -348,6 +348,14 @@ not yet established. No current setting, fault mask or shutdown behavior was
 relaxed. Host fault injection verified all five GSTAT bits and a runtime SPI
 failure disable both channels; the J2 firmware compile/link build also passed.
 
+Startup failures now print the failed check before the generic failure message:
+raw IOIN, HAL SPI transfer status, actual/expected version and EN/DIR levels;
+GLOBALSCALER/MRES configuration readback; GSTAT-clear transport failure; or PWM
+configuration failure. Startup expects VERSION=0x40, EN=1 and DIR=0. A successful
+HAL SPI transfer alone does not prove the chip responded, so check the returned
+version too. EF uses PA15 CS, PB10 EN, PB2 DIR and PA7 STEP with the same SPI3
+signals as J2. When reusing one driver on EF, select only the EF stepper test.
+
 Existing end_effector.c has an undeclared ef in check_spin_err, old STEP_EN names,
 and applies repetition-counter assumptions that do not cover TIM3. That application
 file is left unchanged. The test implements its own small sequence in PCB_TESTS.
