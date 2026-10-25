@@ -109,9 +109,29 @@ void stepper_test_run(void)
         if (now - diagnostics_at >= 100) {
             diagnostics_at = now;
             uint32_t status = tmc2240_readRegister(active, TMC2240_GSTAT);
-            if (!stepper_test_spi_ok(active) ||
-                (status & 0x1f)) {
-                fail("driver fault or SPI failure");
+            if (!stepper_test_spi_ok(active)) {
+                fail("SPI transfer while reading GSTAT");
+                return;
+            }
+            if (status & 0x1f) {
+                /* Capture driver detail before disabling, then stop before printing. */
+                uint32_t driver = tmc2240_readRegister(active, TMC2240_DRVSTATUS);
+                bool detail_ok = stepper_test_spi_ok(active);
+                fail("GSTAT fault");
+                printf("GSTAT=0x%08lX reset=%u drv_err=%u uv_cp=%u register_reset=%u vm_uvlo=%u\r\n",
+                       (unsigned long)status,
+                       !!(status & TMC2240_RESET_MASK), !!(status & TMC2240_DRV_ERR_MASK),
+                       !!(status & TMC2240_UV_CP_MASK), !!(status & TMC2240_REGISTER_RESET_MASK),
+                       !!(status & TMC2240_VM_UVLO_MASK));
+                if (detail_ok) {
+                    printf("DRV_STATUS=0x%08lX ot=%u otpw=%u s2ga=%u s2gb=%u s2vsa=%u s2vsb=%u\r\n",
+                           (unsigned long)driver,
+                           !!(driver & TMC2240_OT_MASK), !!(driver & TMC2240_OTPW_MASK),
+                           !!(driver & TMC2240_S2GA_MASK), !!(driver & TMC2240_S2GB_MASK),
+                           !!(driver & TMC2240_S2VSA_MASK), !!(driver & TMC2240_S2VSB_MASK));
+                } else {
+                    printf("DRV_STATUS unavailable: SPI transfer failed.\r\n");
+                }
                 return;
             }
         }

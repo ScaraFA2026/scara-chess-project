@@ -320,6 +320,23 @@ failure to finish the pulse burst within 2 seconds also stops the test.
 Power-up GSTAT flags are cleared once after configuration; later undervoltage,
 driver errors, reset or register-reset flags stop the sequence.
 
+For the reported J2 failure after SPI PASS, runtime diagnostics now distinguish
+an SPI transfer failure from a GSTAT fault. A fault prints the raw GSTAT and
+DRV_STATUS registers plus decoded bits after stopping both channels:
+
+- `reset` / `register_reset`: device / register-map reset detected.
+- `uv_cp` / `vm_uvlo`: charge-pump / motor-supply undervoltage detected.
+- `drv_err`: driver shutdown; inspect DRV_STATUS for the detailed reason.
+- `ot` / `otpw`: overtemperature shutdown / temperature prewarning.
+- `s2ga` / `s2gb`: phase A / B short-to-ground detection.
+- `s2vsa` / `s2vsb`: phase A / B short-to-supply detection.
+
+If the detail read fails, DRV_STATUS is explicitly reported as unavailable.
+The original screenshot did not contain these register values, so its cause is
+not yet established. No current setting, fault mask or shutdown behavior was
+relaxed. Host fault injection verified all five GSTAT bits and a runtime SPI
+failure disable both channels; the J2 firmware compile/link build also passed.
+
 Existing end_effector.c has an undeclared ef in check_spin_err, old STEP_EN names,
 and applies repetition-counter assumptions that do not cover TIM3. That application
 file is left unchanged. The test implements its own small sequence in PCB_TESTS.
