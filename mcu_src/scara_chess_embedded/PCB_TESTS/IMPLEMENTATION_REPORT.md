@@ -234,6 +234,17 @@ cannot confirm stopping. Reset to retry; no automatic recalibration or recovery.
 Blocking means waiting for the CAN reply, not assuming physical motion completed.
 It is intentionally incompatible with COMPREHENSIVE_TEST.
 
+STOP confirmation permits up to three STOP+query exchanges. Moteus reads status
+separately from applying a new command, so the first reply may still report the
+previous position mode even when STOP takes effect immediately afterward. A
+non-STOPPED reply prints its actual mode and attempt number, then retries on the
+next main-loop call. Only an explicit STOPPED reply advances the sequence; three
+non-STOPPED replies fail. Each missing reply still fails after 100 ms, and controller
+faults still fail immediately. `QDD ID 1 STOPPED confirmed.` should precede motor
+2's movement. A stationary shaft alone is not a STOPPED-mode confirmation.
+The committed host regression covers immediate and delayed STOP status in both
+modes, plus persistent refusal to report STOPPED; the latter never starts motor 2.
+
 The PCB-specific RX callback bounds interrupt work and rejects incomplete,
 malformed, nonfinite or misaddressed replies before passing them to the existing
 parser. It accepts the short register groups used by the default query. Extended

@@ -22,6 +22,8 @@ typedef struct {
     uint8_t target_index;
     /* Consecutive feedback samples within the position and velocity tolerances. */
     uint8_t settled_samples;
+    /* Non-STOPPED replies during the current stop confirmation; three cause failure. */
+    uint8_t stop_attempts;
     /* True while a command is awaiting its response. */
     bool pending;
     /* Selects a bounded blocking response wait instead of returning to the caller. */

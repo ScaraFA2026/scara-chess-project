@@ -106,9 +106,15 @@ static void accept_feedback(const moteus_result_t *result)
     }
     if (test.stage == QDD_STOP_ALL || test.stage == QDD_STOP_FINISHED) {
         if (result->mode != MOTEUS_MODE_STOPPED) {
-            fail("stop was not acknowledged");
+            /* A STOP+query reply can contain the mode from before STOP was applied.
+             * Reissue STOP on the next call, but never proceed without confirmation. */
+            printf("QDD ID %u stop confirmation %u/3: mode=%u\r\n",
+                   test.motor_index + 1, ++test.stop_attempts, result->mode);
+            if (test.stop_attempts >= 3) fail("stop was not acknowledged after 3 replies");
             return;
         }
+        test.stop_attempts = 0;
+        printf("QDD ID %u STOPPED confirmed.\r\n", test.motor_index + 1);
         if (test.stage == QDD_STOP_ALL) {
             if (fabsf(result->position) > 1.0f) {
                 fail("starting position outside -1 to +1 revolutions");
