@@ -80,6 +80,8 @@ def main() -> int:
             "-s", "tests", "-p", "host_session_test.py", "-v"])
         run("Run Python serial and ARM-test console tests", [sys.executable, "-m", "unittest", "discover",
             "-s", "tests", "-p", "host_arm_test_test.py", "-v"])
+        run("Run mjbots CAN-FD adapter tests", [sys.executable, "-m", "unittest", "discover",
+            "-s", "tests", "-p", "test_fdcanusb_transport.py", "-v"])
     except (OSError, RuntimeError) as exc:
         print(str(exc), file=sys.stderr)
         return 1

@@ -12,6 +12,7 @@ from .transport import SocketCan, UnknownOutcome, transact
 from .runner import execute_recipe, load_recipe, template
 from .session import Session, SessionFailure
 from .serial_transport import SerialTransport
+from .fdcanusb_transport import FdcanusbTransport
 from .arm_test import load_setup, run_console, setup_template
 
 
@@ -80,6 +81,7 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument("--execute", action="store_true", help="open the transport, wait for BUTTON1, then set up the real FSM")
     connection = p.add_mutually_exclusive_group()
     connection.add_argument("--serial", help="ST-LINK VCP port, e.g. COM5; 115200 8N1; optional pyserial required")
+    connection.add_argument("--fdcanusb", help="actual mjbots USB-CAN-FD CDC port (e.g. macOS /dev/cu...); optional pyserial required")
     connection.add_argument("--interface", help="existing Linux SocketCAN-FD interface")
     p.add_argument("--session", type=integer, default=None, help="new session number; default is observed session + 1")
     return root
@@ -93,7 +95,7 @@ def main(argv=None) -> int:
             return 0
         if args.mode == "arm-test":
             if args.template:
-                if args.path or args.execute or args.serial or args.interface:
+                if args.path or args.execute or args.serial or args.interface or args.fdcanusb:
                     raise ValueError("--template cannot be combined with execution or connection options")
                 print(json.dumps(setup_template(), indent=2, allow_nan=False))
                 return 0
@@ -103,9 +105,12 @@ def main(argv=None) -> int:
             if not args.execute:
                 print(json.dumps(setup.as_dict(), allow_nan=False))
                 return 0
-            if not setup.reviewed or not (args.serial or args.interface):
-                raise ValueError("ARM-test execution requires reviewed=true and --serial or --interface")
-            transport = SerialTransport(args.serial) if args.serial else SocketCan(args.interface)
+            if not setup.reviewed or not (args.serial or args.interface or args.fdcanusb):
+                raise ValueError("ARM-test execution requires reviewed=true and --fdcanusb, --interface, or --serial")
+            if args.fdcanusb:
+                transport = FdcanusbTransport(args.fdcanusb)
+            else:
+                transport = SerialTransport(args.serial) if args.serial else SocketCan(args.interface)
             try:
                 session = Session(transport)
                 try:

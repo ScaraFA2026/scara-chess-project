@@ -11,7 +11,7 @@
 #define APP_ARM_TEST 0
 #endif
 #ifndef APP_HOST_UART
-#define APP_HOST_UART APP_ARM_TEST
+#define APP_HOST_UART 0
 #endif
 #if APP_DIAGNOSTIC != 0 && APP_DIAGNOSTIC != 1
 #error "APP_DIAGNOSTIC must be zero or one"

@@ -37,7 +37,7 @@ def main():
                         help='nucleo-g474re (default) or pcb-g474rb; selects clock, BSP and linker')
     parser.add_argument('--mode', choices=['production', 'diagnostic', 'arm-test'])
     parser.add_argument('--host-transport', choices=['can', 'uart'],
-                        help='arm-test defaults to uart; other modes use CAN-FD')
+                        help='CAN-FD by default; uart is optional for arm-test builds')
     parser.add_argument('--diagnostic-mask', type=lambda s: int(s, 0), default=0)
     parser.add_argument('--hardware-config', type=pathlib.Path)
     args = parser.parse_args()
@@ -61,7 +61,7 @@ def main():
         invalid('--board must be nucleo-g474re or pcb-g474rb')
     if args.host_transport == 'uart' and args.mode != 'arm-test':
         invalid('UART host transport requires --mode arm-test')
-    transport = args.host_transport or ('uart' if args.mode == 'arm-test' else 'can')
+    transport = args.host_transport or 'can'
     profile = BOARD_PROFILES[args.board]
     linker = project / profile['linker']
     if not 0 <= args.diagnostic_mask <= 0x1fffff:
