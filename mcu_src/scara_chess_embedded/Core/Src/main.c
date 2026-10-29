@@ -203,6 +203,10 @@ int main(void)
 
 	  /* Keep the TMC2240 output stage disabled (EN is active low) until configured */
 	  HAL_GPIO_WritePin(STEP_J2_EN_GPIO_Port, STEP_J2_EN_Pin, GPIO_PIN_SET);
+<<<<<<< HEAD
+=======
+
+>>>>>>> 7cfe042 (fixed build errors on main branch)
 
 #if END_EFFECTOR_TEST_MODE
     end_effector_demo_init();

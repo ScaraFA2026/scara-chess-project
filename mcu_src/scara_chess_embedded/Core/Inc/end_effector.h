@@ -61,4 +61,72 @@ void end_effector_halt(EndEffector_t *ef);
  * deadlines. The caller must support/remove a held piece before destruction. */
 bool end_effector_destroy(EndEffector_t *ef, bool block);
 
+<<<<<<< HEAD
 #endif
+=======
+	//SPI Communication with TMC2240
+	SPI_HandleTypeDef* spi_bus;
+
+//====================================
+//  I think the TMC2240 library handles this...
+//	GPIO_TypeDef* stepper_cs_gpio_x;
+//	uint16_t stepper_setup_cs;
+//=====================================
+
+	//Toggling the Electromagnet (for picking/dropping peice)
+	GPIO_TypeDef* electromagnet_gpio_x;
+	uint16_t electromagnet_pin;
+
+	//Direction of Stepper Motor Spin (TMC2240)
+	GPIO_TypeDef* dir_gpio_x;
+	uint16_t dir_pin;
+
+	//Enable/Disable Stepping of Motor (TMC2240)
+	GPIO_TypeDef* step_en_gpio_x;
+	uint16_t step_en_pin;
+
+	//HALL Effect pin for Detecting "Zero Height"
+	GPIO_TypeDef* hall_gpio_x;
+	uint16_t hall_pin;
+
+	TIM_HandleTypeDef* htim;
+	uint32_t step_ch;
+
+	float absolute_height;
+}EndEffector_t;
+
+
+//==========================================	INTERFACE BEGIN	=================================//
+
+void end_effector_configure_tmc_regs(EndEffector_t* ef);
+
+EndEffector_t* end_effector_init(SPI_HandleTypeDef* spi_bus,TIM_HandleTypeDef* tim_ch,uint32_t step_ch);
+
+void calibrate_end_effector(EndEffector_t* ef);
+
+//TODO currently it is relative build absolute height with hall
+bool end_effector_move_z(EndEffector_t* ef,float dist_mm);
+
+bool distance_to_steps(float distance_mm,uint32_t *steps);
+
+bool end_effector_check_busy(EndEffector_t* ef);
+
+bool end_effector_magnetize(EndEffector_t* ef);
+
+bool end_effector_demagnetize(EndEffector_t* ef);
+
+bool end_effector_destroy(EndEffector_t* ef,bool block);
+
+//==========================================	INTERFACE END	=================================//
+
+//==========================================	TESTING BEGIN	=================================//
+
+//@brief test tmc2240 spi by probing device version through ioin register
+bool tmc2240_test_spi(SPI_HandleTypeDef spi_bus);
+
+//@brief probe step pin with oscope and check waveform should show 50% duty cycle at 1kHz
+void ef_pwm_waveform_test(EndEffector_t* ef);
+
+//==========================================	 TESTING END	=================================//
+#endif /* INC_END_EFFECTOR_H_ */
+>>>>>>> 7cfe042 (fixed build errors on main branch)

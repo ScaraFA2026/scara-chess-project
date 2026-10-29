@@ -40,7 +40,85 @@ struct EndEffector {
 
 static EndEffector_t assembly;
 
+<<<<<<< HEAD
 static bool valid(const EndEffector_t *ef)
+=======
+
+bool check_spin_err(EndEffector_t *ef, uint32_t num_steps){
+	if (ef == NULL){
+		printf("Invalid end-effector type\r\n");
+		return false;
+	}
+	else if(ef->htim == NULL){
+		printf("Invalid Timer Handler\r\n");
+		return false;
+	}
+	else if(num_steps == 0){
+		printf("Sent 0 steps\r\n");
+		return false;
+	}
+	else if(num_steps > 65536U){
+		printf("Steps are out of bounds\r\n");
+		return false;
+	}
+
+	return true;
+}
+
+static enum Res_t spin_motor(EndEffector_t *ef,uint32_t num_steps, GPIO_PinState dir){
+
+	check_spin_err(ef,num_steps);
+
+    TIM_HandleTypeDef *htim = ef->htim;
+    TIM_TypeDef *tim = htim->Instance;
+
+    if ((tim->CR1 & TIM_CR1_CEN) != 0U)
+    {
+    	printf("Stepper Motor is Busy\n");
+        return BUSY;
+    }
+
+    if (HAL_TIM_PWM_Stop(htim, ef->step_ch) != HAL_OK)
+    {
+    	printf("Failed to stop stepper motor \n");
+        return ERR;
+    }
+
+    // Enable hardware one-pulse mode
+    tim->CR1 |= TIM_CR1_OPM;
+
+    // Set the number of PWM periods (Goes from 0 to num_steps -1)
+    tim->RCR = num_steps - 1;
+    htim->Init.RepetitionCounter = num_steps - 1;
+
+    // Reload the timer's internal repetition counter
+    if (HAL_TIM_GenerateEvent(htim, TIM_EVENTSOURCE_UPDATE) != HAL_OK)
+    {
+    	printf("Failed to generate timer handler information update \n");
+        return ERR;
+    }
+
+
+    __HAL_TIM_SET_COUNTER(htim, 0);
+
+
+    __HAL_TIM_CLEAR_FLAG(htim, TIM_FLAG_UPDATE);
+
+    HAL_Delay(1); //setup delay
+
+    // Start hardware STEP generation
+    if (HAL_TIM_PWM_Start(htim, ef->step_ch) != HAL_OK)
+    {
+    	printf("Failed to run stepper motor \n");
+        return ERR;
+    }
+
+    printf("Running stepper motor \n");
+    return DONE;
+}
+
+bool distance_to_steps(float distance_mm,uint32_t *steps)
+>>>>>>> 7cfe042 (fixed build errors on main branch)
 {
     return ef == &assembly && ef->owned && ef->initialized;
 }
@@ -227,12 +305,117 @@ static bool ready(const EndEffector_t *ef)
     return valid(ef) && ef->error == EF_OK && !busy(ef);
 }
 
+<<<<<<< HEAD
 static bool height_target(float depth_mm, int32_t *target)
 {
     if (!isfinite(depth_mm) || depth_mm < 0 || depth_mm > EF_LIFT_MAX_DEPTH_MM)
         return false;
     *target = (int32_t)llround((double)depth_mm * assembly.lift.pulses_per_unit);
     return true;
+=======
+EndEffector_t* end_effector_init(SPI_HandleTypeDef* spi_bus,TIM_HandleTypeDef* tim_ch,uint32_t step_ch){
+
+
+	bool tmc_spi_test_pass = false;
+	EndEffector_t* ef = malloc(sizeof(EndEffector_t));
+
+
+	ef->spi_bus = spi_bus;
+
+	ef->dir_gpio_x = DIR_J2_GPIO_Port;
+	ef->dir_pin = DIR_J2_Pin;
+
+	ef->step_en_gpio_x = STEP_J2_EN_GPIO_Port;
+	ef->step_en_pin = STEP_J2_EN_Pin;
+
+	ef->electromagnet_gpio_x = ELECTRO_MAGNET_TOGGLE_GPIO_Port;
+	ef->electromagnet_pin = ELECTRO_MAGNET_TOGGLE_Pin;
+
+	ef->hall_gpio_x = J2_HALL_GPIO_Port;
+	ef->hall_pin = J2_HALL_Pin;
+
+	ef->htim = tim_ch;
+	ef->step_ch = step_ch;
+
+
+	//Disable TMC Driver starting configs
+	HAL_GPIO_WritePin(ef->step_en_gpio_x,ef->step_en_pin,GPIO_PIN_SET);
+
+
+
+	tmc2240_initCache();
+
+	tmc_spi_test_pass = tmc2240_test_spi(*spi_bus);
+
+	if(!tmc_spi_test_pass){
+		printf("Failed to init end-effector, Failed To Communicate with TMC2240 SPI Periph\n");
+		free(ef);
+		return NULL;
+	}
+
+	end_effector_configure_tmc_regs(ef);
+
+	//Enable TMC Driver, Configs are done
+	HAL_GPIO_WritePin(ef->step_en_gpio_x, ef->step_en_pin,GPIO_PIN_RESET);
+
+	return ef;
+}
+bool end_effector_check_busy(EndEffector_t* ef){
+    TIM_HandleTypeDef *htim = ef->htim;
+    TIM_TypeDef *tim = htim->Instance;
+
+	if((tim->CR1 & TIM_CR1_CEN) != 0U){
+		return true;
+	}
+
+	return false;
+}
+void end_effector_configure_tmc_regs(EndEffector_t* ef){
+
+	//Turn Off Driver (Note Driver needs to be turned on explicitly after this function call)s
+	HAL_GPIO_WritePin(ef->step_en_gpio_x,ef->step_en_pin,GPIO_PIN_SET);
+
+	//Set motor current (~400mA RMS, 12k RREF)
+    tmc2240_fieldWrite(TMC_ID, TMC2240_GLOBALSCALER_FIELD, 148);
+
+    //Set holding current equal to running current
+    tmc2240_fieldWrite(
+        TMC_ID, TMC2240_IHOLD_FIELD, 31
+    );
+
+    //Configure 16 microsteps
+    tmc2240_fieldWrite(TMC_ID, TMC2240_MRES_FIELD, 4);
+
+    // Enable chopper (SpreadCycle)
+    tmc2240_fieldWrite(TMC_ID, TMC2240_TOFF_FIELD, 5);
+
+    printf("TMC2240 configured\r\n");
+
+}
+bool end_effector_destroy(EndEffector_t* ef,bool block){
+    TIM_HandleTypeDef *htim = ef->htim;
+    TIM_TypeDef *tim = htim->Instance;
+
+	if(!block && (tim->CR1 & TIM_CR1_CEN) != 0U){
+		printf("end-effector motor busy \r\n");
+		return false;
+	}
+
+	while((tim->CR1 & TIM_CR1_CEN) != 0U){
+		continue;
+	}
+
+	//Disable driver
+	HAL_GPIO_WritePin(ef->step_en_gpio_x,ef->step_en_pin,GPIO_PIN_SET);
+
+	free(ef);
+	return true;
+}
+void ef_pwm_waveform_test(EndEffector_t* ef){
+	if(HAL_TIM_PWM_Start(ef->htim,ef->step_ch) != HAL_OK){
+		printf("Failed to start end-effector pwm for nema14\n");
+	}
+>>>>>>> 7cfe042 (fixed build errors on main branch)
 }
 
 static bool rotation_target(float delta_deg, int32_t *target)
