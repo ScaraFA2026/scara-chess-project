@@ -42,7 +42,12 @@
 
 /* Private variables ---------------------------------------------------------*/
 
+#if BOARD_HAS_NUCLEO_BSP
 COM_InitTypeDef BspCOMInit;
+#else
+static UART_HandleTypeDef board_uart;
+static void MX_LPUART1_Init(void);
+#endif
 FDCAN_HandleTypeDef hfdcan1;
 
 SPI_HandleTypeDef hspi2;
@@ -51,8 +56,7 @@ SPI_HandleTypeDef hspi3;
 TIM_HandleTypeDef htim1;
 TIM_HandleTypeDef htim2;
 TIM_HandleTypeDef htim3;
-TIM_HandleTypeDef htim4;
-DMA_HandleTypeDef hdma_tim1_ch1;
+DMA_HandleTypeDef hdma_tim2_ch2;
 
 /* USER CODE BEGIN PV */
 
@@ -66,7 +70,6 @@ static void MX_FDCAN1_Init(void);
 static void MX_SPI2_Init(void);
 static void MX_SPI3_Init(void);
 static void MX_TIM1_Init(void);
-static void MX_TIM4_Init(void);
 static void MX_TIM2_Init(void);
 static void MX_TIM3_Init(void);
 /* USER CODE BEGIN PFP */
@@ -111,17 +114,14 @@ int main(void)
   MX_SPI2_Init();
   MX_SPI3_Init();
   MX_TIM1_Init();
-  MX_TIM4_Init();
   MX_TIM2_Init();
   MX_TIM3_Init();
   /* USER CODE BEGIN 2 */
   /* USER CODE END 2 */
 
-  /* Initialize led */
+#if BOARD_HAS_NUCLEO_BSP
+  /* Nucleo status LED; the carrier uses the same PA5 behind our wrappers. */
   BSP_LED_Init(LED_GREEN);
-
-  /* Initialize USER push-button, will be used to trigger an interrupt each time it's pressed.*/
-  BSP_PB_Init(BUTTON_USER, BUTTON_MODE_EXTI);
 
   /* Initialize COM1 port (115200, 8 bits (7-bit data + 1 stop bit), no parity */
   BspCOMInit.BaudRate   = 115200;
@@ -133,6 +133,10 @@ int main(void)
   {
     Error_Handler();
   }
+
+#else
+  MX_LPUART1_Init();
+#endif
 
   /* Infinite loop */
   /* USER CODE BEGIN WHILE */
@@ -161,12 +165,20 @@ void SystemClock_Config(void)
   /** Initializes the RCC Oscillators according to the specified parameters
   * in the RCC_OscInitTypeDef structure.
   */
+#if BOARD_USE_HSE_BYPASS
+  RCC_OscInitStruct.OscillatorType = RCC_OSCILLATORTYPE_HSE;
+  RCC_OscInitStruct.HSEState = RCC_HSE_BYPASS;
+  RCC_OscInitStruct.PLL.PLLSource = RCC_PLLSOURCE_HSE;
+  RCC_OscInitStruct.PLL.PLLM = RCC_PLLM_DIV2;
+#else
   RCC_OscInitStruct.OscillatorType = RCC_OSCILLATORTYPE_HSI;
   RCC_OscInitStruct.HSIState = RCC_HSI_ON;
   RCC_OscInitStruct.HSICalibrationValue = RCC_HSICALIBRATION_DEFAULT;
-  RCC_OscInitStruct.PLL.PLLState = RCC_PLL_ON;
   RCC_OscInitStruct.PLL.PLLSource = RCC_PLLSOURCE_HSI;
   RCC_OscInitStruct.PLL.PLLM = RCC_PLLM_DIV4;
+#endif
+  /* Both sources provide 4 MHz to PLL: 4 * 85 / 2 = 170 MHz. */
+  RCC_OscInitStruct.PLL.PLLState = RCC_PLL_ON;
   RCC_OscInitStruct.PLL.PLLN = 85;
   RCC_OscInitStruct.PLL.PLLP = RCC_PLLP_DIV2;
   RCC_OscInitStruct.PLL.PLLQ = RCC_PLLQ_DIV2;
@@ -405,9 +417,9 @@ static void MX_TIM2_Init(void)
 
   /* USER CODE END TIM2_Init 1 */
   htim2.Instance = TIM2;
-  htim2.Init.Prescaler = 169;
+  htim2.Init.Prescaler = 0;
   htim2.Init.CounterMode = TIM_COUNTERMODE_UP;
-  htim2.Init.Period = 999;
+  htim2.Init.Period = 212;
   htim2.Init.ClockDivision = TIM_CLOCKDIVISION_DIV1;
   htim2.Init.AutoReloadPreload = TIM_AUTORELOAD_PRELOAD_DISABLE;
   if (HAL_TIM_PWM_Init(&htim2) != HAL_OK)
@@ -454,9 +466,9 @@ static void MX_TIM3_Init(void)
 
   /* USER CODE END TIM3_Init 1 */
   htim3.Instance = TIM3;
-  htim3.Init.Prescaler = 0;
+  htim3.Init.Prescaler = 169;
   htim3.Init.CounterMode = TIM_COUNTERMODE_UP;
-  htim3.Init.Period = 65535;
+  htim3.Init.Period = 999;
   htim3.Init.ClockDivision = TIM_CLOCKDIVISION_DIV1;
   htim3.Init.AutoReloadPreload = TIM_AUTORELOAD_PRELOAD_DISABLE;
   if (HAL_TIM_PWM_Init(&htim3) != HAL_OK)
@@ -469,8 +481,8 @@ static void MX_TIM3_Init(void)
   {
     Error_Handler();
   }
-  sConfigOC.OCMode = TIM_OCMODE_PWM1;
-  sConfigOC.Pulse = 0;
+  sConfigOC.OCMode = TIM_OCMODE_PWM2;
+  sConfigOC.Pulse = 500;
   sConfigOC.OCPolarity = TIM_OCPOLARITY_HIGH;
   sConfigOC.OCFastMode = TIM_OCFAST_DISABLE;
   if (HAL_TIM_PWM_ConfigChannel(&htim3, &sConfigOC, TIM_CHANNEL_2) != HAL_OK)
@@ -481,55 +493,6 @@ static void MX_TIM3_Init(void)
 
   /* USER CODE END TIM3_Init 2 */
   HAL_TIM_MspPostInit(&htim3);
-
-}
-
-/**
-  * @brief TIM4 Initialization Function
-  * @param None
-  * @retval None
-  */
-static void MX_TIM4_Init(void)
-{
-
-  /* USER CODE BEGIN TIM4_Init 0 */
-
-  /* USER CODE END TIM4_Init 0 */
-
-  TIM_Encoder_InitTypeDef sConfig = {0};
-  TIM_MasterConfigTypeDef sMasterConfig = {0};
-
-  /* USER CODE BEGIN TIM4_Init 1 */
-
-  /* USER CODE END TIM4_Init 1 */
-  htim4.Instance = TIM4;
-  htim4.Init.Prescaler = 0;
-  htim4.Init.CounterMode = TIM_COUNTERMODE_UP;
-  htim4.Init.Period = 65535;
-  htim4.Init.ClockDivision = TIM_CLOCKDIVISION_DIV1;
-  htim4.Init.AutoReloadPreload = TIM_AUTORELOAD_PRELOAD_DISABLE;
-  sConfig.EncoderMode = TIM_ENCODERMODE_TI12;
-  sConfig.IC1Polarity = TIM_ICPOLARITY_RISING;
-  sConfig.IC1Selection = TIM_ICSELECTION_DIRECTTI;
-  sConfig.IC1Prescaler = TIM_ICPSC_DIV1;
-  sConfig.IC1Filter = 8;
-  sConfig.IC2Polarity = TIM_ICPOLARITY_RISING;
-  sConfig.IC2Selection = TIM_ICSELECTION_DIRECTTI;
-  sConfig.IC2Prescaler = TIM_ICPSC_DIV1;
-  sConfig.IC2Filter = 8;
-  if (HAL_TIM_Encoder_Init(&htim4, &sConfig) != HAL_OK)
-  {
-    Error_Handler();
-  }
-  sMasterConfig.MasterOutputTrigger = TIM_TRGO_RESET;
-  sMasterConfig.MasterSlaveMode = TIM_MASTERSLAVEMODE_DISABLE;
-  if (HAL_TIMEx_MasterConfigSynchronization(&htim4, &sMasterConfig) != HAL_OK)
-  {
-    Error_Handler();
-  }
-  /* USER CODE BEGIN TIM4_Init 2 */
-
-  /* USER CODE END TIM4_Init 2 */
 
 }
 
@@ -545,7 +508,7 @@ static void MX_DMA_Init(void)
 
   /* DMA interrupt init */
   /* DMA1_Channel1_IRQn interrupt configuration */
-  HAL_NVIC_SetPriority(DMA1_Channel1_IRQn, 0, 0);
+  HAL_NVIC_SetPriority(DMA1_Channel1_IRQn, 2, 0);
   HAL_NVIC_EnableIRQ(DMA1_Channel1_IRQn);
 
 }
@@ -579,18 +542,26 @@ static void MX_GPIO_Init(void)
   HAL_GPIO_Init(GPIOC,&GPIO_InitStruct);
   GPIO_InitStruct.Pin=CS_SCREEN2_Pin|CS_SCREEN3_Pin|STEP_EF_CS_Pin|OLED_DC_Pin;
   HAL_GPIO_Init(GPIOA,&GPIO_InitStruct);
-  /* Unknown control polarity: external inactive bias is a wiring prerequisite.
-   * Only reviewed configuration may turn these into driven outputs. */
-  GPIO_InitStruct.Mode=GPIO_MODE_INPUT; GPIO_InitStruct.Pull=GPIO_NOPULL;
+  /* Confirmed carrier/module logic: EN high disables, magnet low is off.
+   * Preload latches before enabling outputs; external bias covers reset. */
+  HAL_GPIO_WritePin(STEP_J2_EN_GPIO_Port, STEP_J2_EN_Pin, GPIO_PIN_SET);
+  HAL_GPIO_WritePin(STEP_EF_EN_GPIO_Port, STEP_EF_EN_Pin, GPIO_PIN_SET);
+  HAL_GPIO_WritePin(GPIOB, ELECTRO_MAGNET_TOGGLE_Pin|STEP_EF_DIR_Pin, GPIO_PIN_RESET);
   GPIO_InitStruct.Pin=STEP_J2_EN_Pin; HAL_GPIO_Init(GPIOA,&GPIO_InitStruct);
+  GPIO_InitStruct.Pin=STEP_EF_EN_Pin|ELECTRO_MAGNET_TOGGLE_Pin|STEP_EF_DIR_Pin;
+  HAL_GPIO_Init(GPIOB,&GPIO_InitStruct);
+  GPIO_InitStruct.Mode=GPIO_MODE_INPUT; GPIO_InitStruct.Pull=GPIO_PULLUP;
+  GPIO_InitStruct.Pin=J2_HALL_Pin|EF_HALL_Pin; HAL_GPIO_Init(GPIOC,&GPIO_InitStruct);
+  GPIO_InitStruct.Pin=BUTTON1_Pin|BUTTON2_Pin|ROT_BTN_Pin|ROT_A_GPIO_Pin|ROT_B_GPIO_Pin|ROCKER_SWITCH_Pin;
+  HAL_GPIO_Init(GPIOB,&GPIO_InitStruct);
+#if !BOARD_HAS_NUCLEO_BSP
+  /* Rev C.1 also fits an active-high status LED on PA5. */
+  HAL_GPIO_WritePin(GPIOA, GPIO_PIN_5, GPIO_PIN_RESET);
+  GPIO_InitStruct.Pin=GPIO_PIN_5;
+  GPIO_InitStruct.Mode=GPIO_MODE_OUTPUT_PP;
   GPIO_InitStruct.Pull=GPIO_NOPULL;
-  GPIO_InitStruct.Pin=ELECTRO_MAGNET_TOGGLE_Pin|STEP_EF_DIR_Pin|ROCKER_SWITCH_Pin;
-  HAL_GPIO_Init(GPIOB,&GPIO_InitStruct);
-  GPIO_InitStruct.Pin=J0_HALL_Pin; HAL_GPIO_Init(GPIOA,&GPIO_InitStruct);
-  GPIO_InitStruct.Pin=J1_HALL_Pin|J2_HALL_Pin; HAL_GPIO_Init(GPIOC,&GPIO_InitStruct);
-  GPIO_InitStruct.Pull=GPIO_PULLUP;
-  GPIO_InitStruct.Pin=BUTTON1_Pin|BUTTON2_Pin|ROT_BTN_Pin;
-  HAL_GPIO_Init(GPIOB,&GPIO_InitStruct);
+  HAL_GPIO_Init(GPIOA,&GPIO_InitStruct);
+#endif
 
   /* USER CODE BEGIN MX_GPIO_Init_2 */
 
@@ -598,6 +569,58 @@ static void MX_GPIO_Init(void)
 }
 
 /* USER CODE BEGIN 4 */
+void board_status_led_off(void)
+{
+#if BOARD_HAS_NUCLEO_BSP
+  BSP_LED_Off(LED_GREEN);
+#else
+  HAL_GPIO_WritePin(GPIOA, GPIO_PIN_5, GPIO_PIN_RESET);
+#endif
+}
+
+void board_status_led_toggle(void)
+{
+#if BOARD_HAS_NUCLEO_BSP
+  BSP_LED_Toggle(LED_GREEN);
+#else
+  HAL_GPIO_TogglePin(GPIOA, GPIO_PIN_5);
+#endif
+}
+
+UART_HandleTypeDef *board_uart_handle(void)
+{
+#if BOARD_HAS_NUCLEO_BSP
+  return &hcom_uart[COM1];
+#else
+  return &board_uart;
+#endif
+}
+
+#if !BOARD_HAS_NUCLEO_BSP
+/* The carrier exposes a 3.3 V UART; it has no ST-LINK virtual COM hardware. */
+static void MX_LPUART1_Init(void)
+{
+  board_uart.Instance = LPUART1;
+  board_uart.Init.BaudRate = 115200;
+  board_uart.Init.WordLength = UART_WORDLENGTH_8B;
+  board_uart.Init.StopBits = UART_STOPBITS_1;
+  board_uart.Init.Parity = UART_PARITY_NONE;
+  board_uart.Init.Mode = UART_MODE_TX_RX;
+  board_uart.Init.HwFlowCtl = UART_HWCONTROL_NONE;
+  board_uart.Init.OneBitSampling = UART_ONE_BIT_SAMPLE_DISABLE;
+  board_uart.Init.ClockPrescaler = UART_PRESCALER_DIV1;
+  board_uart.AdvancedInit.AdvFeatureInit = UART_ADVFEATURE_NO_INIT;
+  if (HAL_UART_Init(&board_uart) != HAL_OK)
+    Error_Handler();
+}
+
+int __io_putchar(int ch)
+{
+  uint8_t byte = (uint8_t)ch;
+  return HAL_UART_Transmit(&board_uart, &byte, 1U, 2U) == HAL_OK ? ch : -1;
+}
+#endif
+
 
 /* USER CODE END 4 */
 

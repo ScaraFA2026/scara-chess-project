@@ -25,6 +25,7 @@ jobs:
         run: |
           python3 tools/test_firmware_logic.py --out "$RUNNER_TEMP/firmware-tests"
           python3 tools/test_host.py --out "$RUNNER_TEMP/host-tests"
+          python3 tools/test_embedded_system.py --out "$RUNNER_TEMP/system-tests"
           python3 -m unittest discover -s tests -p test_build_tool.py -v
       - name: Build and test C++ package
         run: |
@@ -38,6 +39,7 @@ jobs:
           path: |
             ${{ runner.temp }}/firmware-tests/results.json
             ${{ runner.temp }}/host-tests/host-tests.log
+            ${{ runner.temp }}/system-tests/
           retention-days: 14
   firmware:
     runs-on: ubuntu-24.04
@@ -47,6 +49,7 @@ jobs:
       matrix:
         mode: [production, diagnostic]
         config: [Debug, Release]
+        board: [nucleo-g474re, pcb-g474rb]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -69,11 +72,11 @@ jobs:
           "$RUNNER_TEMP/$ARM_TOOLCHAIN/bin/arm-none-eabi-gcc" --version
           echo "$RUNNER_TEMP/$ARM_TOOLCHAIN/bin" >> "$GITHUB_PATH"
       - name: Build STM32 firmware with unset physical configuration
-        run: python3 tools/build_firmware.py --out "$RUNNER_TEMP/firmware" --mode '${{ matrix.mode }}' --config '${{ matrix.config }}' --diagnostic-mask 0x3ffff
+        run: python3 tools/build_firmware.py --out "$RUNNER_TEMP/firmware" --mode '${{ matrix.mode }}' --config '${{ matrix.config }}' --board '${{ matrix.board }}' --diagnostic-mask 0x1fffff
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
         with:
-          name: firmware-${{ matrix.mode }}-${{ matrix.config }}
+          name: firmware-${{ matrix.board }}-${{ matrix.mode }}-${{ matrix.config }}
           path: |
             ${{ runner.temp }}/firmware/build.json
             ${{ runner.temp }}/firmware/scara.map

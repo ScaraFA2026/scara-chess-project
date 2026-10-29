@@ -22,8 +22,17 @@ typedef enum {
     HP_STOP = 5, HP_RECOVER = 6, HP_HOME_Z = 7, HP_REFERENCE = 8,
     HP_MOVE_JOINT = 9, HP_MOVE_Z = 10, HP_MOVE_XY = 11,
     HP_PICK_PLACE = 12, HP_MAGNET = 13, HP_DIAG_SELECT = 14,
-    HP_DIAG_STAGE = 15, HP_PROBE = 16, HP_PREPARE_Z = 17
+    HP_DIAG_STAGE = 15, HP_PROBE = 16, HP_PREPARE_Z = 17,
+    HP_PREPARE_ROTATION = 18, HP_HOME_ROTATION = 19, HP_MOVE_ROTATION = 20,
+    HP_APP_STATUS = 21, HP_GAME_CONTROL = 22, HP_PICK_PLACE_ORIENTED = 23,
+    HP_MOVE_LABELS = 24
 } hp_opcode_t;
+
+typedef enum {
+    HP_GAME_SELECT_DIFFICULTY = 1, HP_GAME_CONFIRM = 2, HP_GAME_START = 3,
+    HP_GAME_PAUSE = 4, HP_GAME_RESUME = 5, HP_GAME_END = 6,
+    HP_GAME_RESET = 7, HP_GAME_RECOVER = 8
+} hp_game_action_t;
 
 typedef enum { HP_ACCEPTED = 1, HP_COMPLETE = 2, HP_REJECTED = 3 } hp_phase_t;
 typedef enum {
@@ -37,14 +46,19 @@ typedef struct {
     hp_opcode_t opcode;
     uint32_t session;
     uint32_t id; /* UINT32_MAX is reserved for the final STOP/DISARM */
-    uint32_t boot_token; /* bytes 52..55, zero only for STATUS */
+    uint32_t boot_token; /* bytes 52..55, zero only for STATUS/APP_STATUS */
     /* OPEN: boot token; ARM: lease ms (new ID can renew an unexpired lease);
      * REFERENCE/MOVE_JOINT: axis 0 or 1;
-     * MAGNET: 0/1; DIAG_SELECT: component mask; DIAG_STAGE: 0..3. */
+     * MAGNET: 0/1; DIAG_SELECT: component mask; DIAG_STAGE: 0..3;
+     * GAME_CONTROL: action in bits 0..7, argument in bits 8..15, rest zero;
+     * MOVE_LABELS: source square bits 0..5, destination bits 6..11, rest zero.
+     * Square indexes are display metadata only, with no geometry inference. */
     uint32_t arg;
     /* MOVE_JOINT/Z: [target]; MOVE_XY: [j0,j1];
-     * PICK_PLACE: [pick_j0,pick_j1,pick_z,place_j0,place_j1,place_z]. */
-    float value[6];
+     * PICK_PLACE: [pick_j0,pick_j1,pick_z,place_j0,place_j1,place_z];
+     * MOVE_ROTATION: [degrees]; PICK_PLACE_ORIENTED: PICK_PLACE values followed
+     * by pickup and placement degrees. Existing PICK_PLACE remains six floats. */
+    float value[8];
 } hp_command_t;
 
 typedef struct {

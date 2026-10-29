@@ -12,7 +12,7 @@ from unittest.mock import patch, Mock
 import zlib
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-from scara_host.protocol import Command, Opcode, Phase, Reply, Result
+from scara_host.protocol import Command, GameAction, Opcode, Phase, Reply, Result, pack_game_control, pack_move_labels
 from scara_host.transport import transact, UnknownOutcome, SocketCan
 from scara_host.kinematics import load_geometry, solve
 from scara_host.__main__ import main
@@ -78,6 +78,75 @@ class ProtocolTests(unittest.TestCase):
         frame = Command(Opcode.PREPARE_Z, 12, 4, boot_token=99).encode()
         self.assertEqual(frame[3], 17)
         self.assertEqual(frame[12], 0)
+
+    def test_rotation_and_oriented_payloads_preserve_legacy_format(self):
+        for op in (Opcode.PREPARE_ROTATION, Opcode.HOME_ROTATION):
+            frame = Command(op, 12, 4, boot_token=99).encode()
+            self.assertEqual(frame[12], 0)
+        frame = Command(Opcode.MOVE_ROTATION, 12, 4, values=(-90,), boot_token=99).encode()
+        self.assertEqual(frame[12], 4)
+        self.assertEqual(struct.unpack_from("<f", frame, 16), (-90,))
+        values = (1, 2, 3, 4, 5, 6, -90, 180)
+        frame = Command(Opcode.PICK_PLACE_ORIENTED, 12, 4, values=values, boot_token=99).encode()
+        self.assertEqual(frame[2], 2)
+        self.assertEqual(frame[12], 32)
+        self.assertEqual(struct.unpack_from("<8f", frame, 16), values)
+        self.assertEqual(frame[48:52], bytes(4))
+        legacy = Command(Opcode.PICK_PLACE, 12, 4, values=values[:6], boot_token=99).encode()
+        self.assertEqual(legacy[12], 24)
+        self.assertEqual(legacy[16:40], frame[16:40])
+        self.assertEqual(legacy[40:52], bytes(12))
+        for count in (6, 7, 9):
+            with self.assertRaises(ValueError):
+                Command(Opcode.PICK_PLACE_ORIENTED, 12, 4, values=(0,) * count, boot_token=99).encode()
+        for index in range(8):
+            invalid = list(values); invalid[index] = math.nan
+            with self.assertRaises(ValueError):
+                Command(Opcode.PICK_PLACE_ORIENTED, 12, 4, values=tuple(invalid), boot_token=99).encode()
+
+    def test_game_action_and_square_metadata_validation(self):
+        for action in GameAction:
+            argument = 3 if action == GameAction.SELECT_DIFFICULTY else 0
+            packed = pack_game_control(action, argument)
+            frame = Command(Opcode.GAME_CONTROL, 12, 4, packed, boot_token=99).encode()
+            self.assertEqual(struct.unpack_from("<I", frame, 16)[0], action | (argument << 8))
+        for packed in (0, 9, 1, 1 | (4 << 8), 3 | (1 << 8), 4 | (1 << 16), 0xffffffff):
+            with self.assertRaises(ValueError):
+                Command(Opcode.GAME_CONTROL, 12, 4, packed, boot_token=99).encode()
+        for source, destination in ((0, 63), (63, 0), (63, 63), (0, 0)):
+            packed = pack_move_labels(source, destination)
+            frame = Command(Opcode.MOVE_LABELS, 12, 4, packed, boot_token=99).encode()
+            self.assertEqual(struct.unpack_from("<I", frame, 16)[0], source | (destination << 6))
+        for source, destination in ((-1, 0), (64, 0), (0, 64), (True, 0)):
+            with self.assertRaises(ValueError): pack_move_labels(source, destination)
+        with self.assertRaises(ValueError):
+            Command(Opcode.MOVE_LABELS, 12, 4, 4096, boot_token=99).encode()
+        with self.assertRaises(ValueError): pack_game_control(True)
+        with self.assertRaises(ValueError): pack_game_control(GameAction.SELECT_DIFFICULTY, True)
+
+    def test_app_status_is_read_only_and_does_not_require_a_session(self):
+        command = Command(Opcode.APP_STATUS, 0, 0)
+        frame = command.encode()
+        self.assertEqual(frame[3], 21)
+        self.assertEqual(frame[12], 0)
+        self.assertEqual(frame[52:56], bytes(4))
+        transport = FakeTransport([reply_bytes(command, session=101)])
+        reply = transact(transport, command, boot_token=None, clock=lambda: transport.now)
+        self.assertEqual(reply.session, 101)
+        self.assertEqual(len(reply.values), 6)
+        for command_id, boot in ((1, 0), (0, 99)):
+            with self.assertRaises(ValueError):
+                Command(Opcode.APP_STATUS, 0, command_id, boot_token=boot).encode()
+        with self.assertRaises(ValueError):
+            Reply.decode(reply_bytes(Command(Opcode.APP_STATUS, 1, 1), Phase.ACCEPTED))
+
+    def test_cancelled_is_a_terminal_result_for_an_interrupted_motion(self):
+        command = Command(Opcode.PICK_PLACE_ORIENTED, 12, 4, values=(0,) * 8, boot_token=99)
+        transport = FakeTransport([reply_bytes(command, Phase.ACCEPTED),
+                                   reply_bytes(command, result=Result.CANCELLED)])
+        reply = transact(transport, command, boot_token=99, clock=lambda: transport.now)
+        self.assertEqual(reply.result, Result.CANCELLED)
+        self.assertEqual(reply.as_dict()["result"], "CANCELLED")
 
     def test_reject_nonfinite_overflow_and_wrong_fields(self):
         for value in (math.nan, math.inf, -math.inf, 1e100, 10**1000, True, "1"):
@@ -217,6 +286,40 @@ class ProtocolTests(unittest.TestCase):
                 self.assertEqual(main(["encode", "move-xy", "--session", "10", "--id", "5",
                                        "--values", "0.2", "0.4", "--boot-token", "99"]), 0)
             self.assertFalse(json.loads(stream.getvalue())["sent"])
+
+    def test_new_cli_commands_encode_without_opening_can(self):
+        identity = ["--session", "12", "--id", "4", "--boot-token", "99"]
+        cases = [
+            (["app-status"], Opcode.APP_STATUS, None),
+            (["prepare-rotation", *identity], Opcode.PREPARE_ROTATION, None),
+            (["home-rotation", *identity], Opcode.HOME_ROTATION, None),
+            (["move-rotation", *identity, "--values", "-90"], Opcode.MOVE_ROTATION, None),
+            (["game-control", *identity, "--game-action", "select-difficulty", "--game-argument", "2"],
+             Opcode.GAME_CONTROL, 0x201),
+            (["game-control", *identity, "--game-action", "pause"], Opcode.GAME_CONTROL, 4),
+            (["move-labels", *identity, "--source-square", "1", "--destination-square", "63"],
+             Opcode.MOVE_LABELS, 1 | (63 << 6)),
+            (["pick-place-oriented", *identity, "--values", "1", "2", "3", "4", "5", "6", "90", "180"],
+             Opcode.PICK_PLACE_ORIENTED, None),
+        ]
+        with patch("scara_host.__main__.SocketCan", side_effect=AssertionError("CAN opened")):
+            for arguments, opcode, packed in cases:
+                with self.subTest(command=opcode):
+                    stream = io.StringIO()
+                    with contextlib.redirect_stdout(stream):
+                        self.assertEqual(main(["encode", *arguments]), 0)
+                    output = json.loads(stream.getvalue())
+                    self.assertFalse(output["sent"])
+                    frame = bytes.fromhex(output["hex"])
+                    self.assertEqual(frame[3], opcode)
+                    if packed is not None:
+                        self.assertEqual(struct.unpack_from("<I", frame, 16)[0], packed)
+            for arguments in (["game-control", *identity, "--game-action", "start", "--game-argument", "1"],
+                              ["move-labels", *identity, "--source-square", "0"],
+                              ["move-z", *identity, "--game-action", "pause"],
+                              ["game-control", *identity, "--game-action", "pause", "--arg", "4"]):
+                with contextlib.redirect_stderr(io.StringIO()):
+                    self.assertEqual(main(["encode", *arguments]), 2)
 
 
 class GeometryTests(unittest.TestCase):

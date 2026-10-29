@@ -91,6 +91,12 @@ static void test_active_validation(void) {
     ef.driver_ready=true;ef.last_driver_check_ms=100;
     validation_unchanged(&ef,100+EF_DRIVER_MAX_AGE_MS,MOTION_OK);
     validation_unchanged(&ef,101+EF_DRIVER_MAX_AGE_MS,MOTION_STALE);
+    ef.result=MOTION_CANCELLED;
+    validation_unchanged(&ef,100+EF_DRIVER_MAX_AGE_MS,MOTION_OK);
+    validation_unchanged(&ef,101+EF_DRIVER_MAX_AGE_MS,MOTION_STALE);
+    ef.result=MOTION_DEVICE_FAULT;
+    validation_unchanged(&ef,100,MOTION_DEVICE_FAULT);
+    ef.result=MOTION_UNHOMED;
     ef.last_driver_check_ms=UINT32_MAX-10;
     validation_unchanged(&ef,(uint32_t)(ef.last_driver_check_ms+EF_DRIVER_MAX_AGE_MS),MOTION_OK);
     validation_unchanged(&ef,(uint32_t)(ef.last_driver_check_ms+EF_DRIVER_MAX_AGE_MS+1),MOTION_STALE);

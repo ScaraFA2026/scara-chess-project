@@ -7,7 +7,7 @@ import struct
 import time
 from typing import Callable
 
-from .protocol import Command, Opcode, Phase, Reply, REQUEST_CAN_ID, REPLY_CAN_ID, uint32
+from .protocol import Command, Opcode, Phase, Reply, REQUEST_CAN_ID, REPLY_CAN_ID, READ_ONLY, uint32
 
 
 class UnknownOutcome(TimeoutError):
@@ -64,7 +64,7 @@ def transact(transport, command: Command, *, boot_token: int | None,
         raise ValueError("timeout and retry interval must be finite and in (0,86400] seconds")
     if boot_token is not None:
         uint32(boot_token, "boot token")
-    if command.opcode != Opcode.STATUS and (not boot_token or boot_token != command.boot_token):
+    if command.opcode not in READ_ONLY and (not boot_token or boot_token != command.boot_token):
         raise ValueError("sending requires the command's current boot token observed in STATUS")
     payload = command.encode()
     started = clock()
@@ -96,7 +96,7 @@ def transact(transport, command: Command, *, boot_token: int | None,
             continue
         if reply.opcode != command.opcode or reply.command_id != command.command_id:
             continue
-        if command.opcode != Opcode.STATUS and reply.session != command.session:
+        if command.opcode not in READ_ONLY and reply.session != command.session:
             continue
         if boot_token is not None and reply.boot_token != boot_token:
             raise UnknownOutcome("MCU boot token changed; previous physical outcome unknown; session must be reopened")

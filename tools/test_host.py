@@ -55,7 +55,10 @@ def main() -> int:
             runtime = out / (f"host_runtime_{diag}_test" + suffix)
             run(f"Build runtime APP_DIAGNOSTIC={diag}", cc + ["-std=c11", *warning,
                 "-I", "tests/runtime_stubs", "-I", inc, "-I", "mcu_src/scara_chess_embedded/Drivers/moteus_stm32",
-                f"-DAPP_DIAGNOSTIC={diag}", "tests/host_runtime_test.c", source, "-o", str(runtime)])
+                "-I", "mcu_src/scara_chess_embedded/Drivers/tmc2240_stm32/Inc",
+                f"-DAPP_DIAGNOSTIC={diag}", "tests/host_runtime_test.c", source,
+                "mcu_src/scara_chess_embedded/Core/Src/app_game.c",
+                "mcu_src/scara_chess_embedded/Core/Src/ui_inputs.c", "-o", str(runtime)])
             run(f"Run runtime APP_DIAGNOSTIC={diag}", [str(runtime)])
         cpp = ["-std=c++17", *warning, "-I", "src/core_cpp/include", "src/core_cpp/src/kinematics.cpp"]
         test = out / ("kinematics_test" + suffix)
@@ -66,6 +69,8 @@ def main() -> int:
         env["SCARA_IK_EXE"] = str(solver)
         run("Run Python host and C++-to-wire tests", [sys.executable, "-m", "unittest", "discover",
             "-s", "tests", "-p", "host_tool_test.py", "-v"])
+        run("Run Python session and recipe tests", [sys.executable, "-m", "unittest", "discover",
+            "-s", "tests", "-p", "host_session_test.py", "-v"])
     except (OSError, RuntimeError) as exc:
         print(str(exc), file=sys.stderr)
         return 1

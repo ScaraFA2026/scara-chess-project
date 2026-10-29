@@ -7,7 +7,9 @@
 typedef struct { unsigned calls; bool reject_motion; hp_context_t *ctx; } adapter_t;
 static motion_result_t dispatch(void *u, const hp_command_t *c, hp_reply_t *r, bool *pending) {
     adapter_t *a = u; ++a->calls;
-    if (c->opcode == HP_STATUS) { r->flags = 0x1234; return MOTION_OK; }
+    if (c->opcode == HP_STATUS || c->opcode == HP_APP_STATUS) { r->flags = 0x1234; return MOTION_OK; }
+    if (c->opcode == HP_GAME_CONTROL && c->arg == HP_GAME_PAUSE && a->ctx->active_id)
+        assert(hp_complete(a->ctx,a->ctx->active_id,MOTION_CANCELLED,NULL,NULL));
     if (c->opcode == HP_STOP && a->ctx->active_id)
         assert(hp_complete(a->ctx,a->ctx->active_id,MOTION_TIMEOUT,NULL,NULL));
     if (c->opcode == HP_MOVE_JOINT) {
@@ -24,7 +26,80 @@ static hp_reply_t receive(hp_context_t *ctx, adapter_t *a, hp_command_t c) {
     uint8_t f[64]; hp_reply_t r; assert(hp_encode_command(&c,f));
     assert(hp_receive(ctx,f,sizeof f,dispatch,a,&r)); return r;
 }
+static void extended_protocol(void) {
+    hp_context_t ctx; hp_init(&ctx,99);
+    adapter_t a={0,false,&ctx};
+    hp_reply_t r;
+    hp_command_t decoded, c={.opcode=HP_APP_STATUS};
+    uint8_t f[64];
+    assert(HP_VERSION==2 && sizeof(c.value)/sizeof(c.value[0])==8 &&
+           sizeof(r.value)/sizeof(r.value[0])==6 && MOTION_CANCELLED==10);
+    r=receive(&ctx,&a,c);
+    assert(r.phase==HP_COMPLETE&&r.session==0&&r.id==0&&r.boot_token==99&&ctx.high_id==0);
+    c.boot_token=99;assert(!hp_encode_command(&c,f));
+    c.boot_token=0;c.id=1;assert(!hp_encode_command(&c,f));
+    c=(hp_command_t){.opcode=HP_OPEN_SESSION,.session=5,.id=1,.boot_token=99,.arg=99};
+    r=receive(&ctx,&a,c);assert(r.phase==HP_COMPLETE);
+    c=(hp_command_t){.opcode=HP_PICK_PLACE_ORIENTED,.session=5,.id=2,.boot_token=99,
+                     .value={.1f,.2f,10,.3f,.4f,20,-90,180}};
+    assert(hp_encode_command(&c,f)&&f[12]==32);
+    assert(hp_decode(f,64,&decoded)==MOTION_OK);
+    assert(memcmp(c.value,decoded.value,sizeof(c.value))==0);
+    for(unsigned i=0;i<8;++i) {
+        float original=c.value[i];c.value[i]=NAN;assert(!hp_encode_command(&c,f));
+        c.value[i]=INFINITY;assert(!hp_encode_command(&c,f));c.value[i]=original;
+    }
+    assert(hp_encode_command(&c,f));f[48]=1;crc(f);
+    assert(hp_decode(f,64,&decoded)==MOTION_INVALID);
+    /* Legacy PICK_PLACE keeps exactly its original six-value payload. */
+    c.opcode=HP_PICK_PLACE;assert(hp_encode_command(&c,f)&&f[12]==24);
+    assert(hp_decode(f,64,&decoded)==MOTION_OK&&decoded.value[6]==0&&decoded.value[7]==0);
+    for(unsigned op=HP_PREPARE_ROTATION;op<=HP_MOVE_ROTATION;++op) {
+        c.opcode=(hp_opcode_t)op;
+        assert(hp_encode_command(&c,f)&&f[12]==(op==HP_MOVE_ROTATION?4:0));
+    }
+    c.opcode=HP_GAME_CONTROL;
+    for(unsigned action=HP_GAME_SELECT_DIFFICULTY;action<=HP_GAME_RECOVER;++action) {
+        c.arg=action|(action==HP_GAME_SELECT_DIFFICULTY?3U<<8:0U);
+        assert(hp_encode_command(&c,f)&&f[12]==4);
+        assert(hp_decode(f,64,&decoded)==MOTION_OK&&decoded.arg==c.arg);
+    }
+    const uint32_t invalid_game[]={0,9,HP_GAME_SELECT_DIFFICULTY,HP_GAME_SELECT_DIFFICULTY|(4U<<8),
+                                  HP_GAME_START|(1U<<8),HP_GAME_PAUSE|(1U<<16),UINT32_MAX};
+    for(unsigned i=0;i<sizeof(invalid_game)/sizeof(invalid_game[0]);++i) {
+        c.arg=invalid_game[i];assert(!hp_encode_command(&c,f));
+    }
+    c.opcode=HP_MOVE_LABELS;
+    c.arg=63U|(63U<<6);assert(hp_encode_command(&c,f));
+    assert(hp_decode(f,64,&decoded)==MOTION_OK&&decoded.arg==4095);
+    c.arg=4096;assert(!hp_encode_command(&c,f));
+
+    c=(hp_command_t){.opcode=HP_MOVE_JOINT,.session=5,.id=2,.boot_token=99,.value={.25f}};
+    r=receive(&ctx,&a,c);assert(r.phase==HP_ACCEPTED&&ctx.active_id==2);
+    hp_command_t status={.opcode=HP_APP_STATUS};
+    unsigned calls=a.calls; r=receive(&ctx,&a,status);
+    assert(r.phase==HP_COMPLETE&&r.session==5&&r.active_id==2&&ctx.high_id==2&&a.calls==calls+1);
+    calls=a.calls;
+    hp_command_t game={.opcode=HP_GAME_CONTROL,.session=5,.id=3,.boot_token=99};
+    for(unsigned action=HP_GAME_SELECT_DIFFICULTY;action<=HP_GAME_RECOVER;++action) {
+        if(action==HP_GAME_PAUSE) continue;
+        hp_init(&ctx,99);
+        hp_command_t open={.opcode=HP_OPEN_SESSION,.session=5,.id=1,.boot_token=99,.arg=99};
+        receive(&ctx,&a,open);receive(&ctx,&a,c);calls=a.calls;
+        game.arg=action|(action==HP_GAME_SELECT_DIFFICULTY?1U<<8:0U);
+        r=receive(&ctx,&a,game);assert(r.result==MOTION_BUSY&&r.detail==HP_DETAIL_ACTIVE&&a.calls==calls);
+    }
+    game.id=4;game.arg=HP_GAME_PAUSE;
+    r=receive(&ctx,&a,game);assert(r.phase==HP_COMPLETE&&!ctx.active_id&&a.calls==calls+1);
+    calls=a.calls;r=receive(&ctx,&a,game);assert(r.phase==HP_COMPLETE&&a.calls==calls);
+    r=receive(&ctx,&a,c);assert(r.phase==HP_COMPLETE&&r.result==MOTION_CANCELLED&&a.calls==calls);
+    /* A changed retry cannot turn pause into start or a different payload. */
+    game.arg=HP_GAME_START;r=receive(&ctx,&a,game);
+    assert(r.detail==HP_DETAIL_ID_COLLISION&&a.calls==calls);
+    game.id=UINT32_MAX;game.arg=HP_GAME_PAUSE;assert(!hp_encode_command(&game,f));
+}
 int main(void) {
+    extended_protocol();
     assert(hp_crc32((const uint8_t *)"123456789",9)==0xcbf43926U);
     hp_context_t ctx; hp_init(&ctx,0x12345678);
     adapter_t a={0,false,&ctx}; hp_reply_t r;

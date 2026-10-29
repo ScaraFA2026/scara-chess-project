@@ -27,9 +27,11 @@ extern "C" {
 #endif
 
 /* Includes ------------------------------------------------------------------*/
+#include "board_profile.h"
 #include "stm32g4xx_hal.h"
-
+#if BOARD_HAS_NUCLEO_BSP
 #include "stm32g4xx_nucleo.h"
+#endif
 #include <stdio.h>
 
 /* Private includes ----------------------------------------------------------*/
@@ -56,6 +58,9 @@ void HAL_TIM_MspPostInit(TIM_HandleTypeDef *htim);
 
 /* Exported functions prototypes ---------------------------------------------*/
 void Error_Handler(void);
+void board_status_led_off(void);
+void board_status_led_toggle(void);
+UART_HandleTypeDef *board_uart_handle(void);
 
 /* USER CODE BEGIN EFP */
 
@@ -76,16 +81,16 @@ void Error_Handler(void);
 #define DIR_J2_GPIO_Port GPIOC
 #define J2_HALL_Pin GPIO_PIN_2
 #define J2_HALL_GPIO_Port GPIOC
-#define J1_HALL_Pin GPIO_PIN_3
-#define J1_HALL_GPIO_Port GPIOC
 #define LED_DATA_TIMER_Pin GPIO_PIN_1
 #define LED_DATA_TIMER_GPIO_Port GPIOA
-#define J0_HALL_Pin GPIO_PIN_4
-#define J0_HALL_GPIO_Port GPIOA
 #define STEP_J2_EN_Pin GPIO_PIN_6
 #define STEP_J2_EN_GPIO_Port GPIOA
 #define STEP_EF_Pin GPIO_PIN_7
 #define STEP_EF_GPIO_Port GPIOA
+#define STEP_EF_EN_Pin GPIO_PIN_10
+#define STEP_EF_EN_GPIO_Port GPIOB
+#define EF_HALL_Pin GPIO_PIN_5
+#define EF_HALL_GPIO_Port GPIOC
 #define BUTTON1_Pin GPIO_PIN_0
 #define BUTTON1_GPIO_Port GPIOB
 #define BUTTON2_Pin GPIO_PIN_1

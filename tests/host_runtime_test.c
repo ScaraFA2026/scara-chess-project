@@ -6,27 +6,34 @@
 #include <string.h>
 #include "../mcu_src/scara_chess_embedded/Core/Src/app_runtime.c"
 
-GPIO_TypeDef fake_gpio[3]; TIM_TypeDef fake_tim; RCC_TypeDef fake_rcc;
+GPIO_TypeDef fake_gpio[3]; TIM_TypeDef fake_tim, fake_tim3; RCC_TypeDef fake_rcc;
 RNG_TypeDef fake_rng; CoreDebug_Type fake_core; DWT_Type fake_dwt;
 uint32_t SystemCoreClock=170000000U;
+uint32_t fake_primask;
 FDCAN_HandleTypeDef hfdcan1; SPI_HandleTypeDef hspi3;
 TIM_HandleTypeDef htim4={&fake_tim};
 static uint32_t fake_now;
 static unsigned actuator_calls, stop_calls, oled_mask_seen, rotary_start_calls, prepare_calls, sequence_ticks;
-static QDDJoint_t joints[2]; static EndEffector_t effector;
+static QDDJoint_t joints[2]; static EndEffector_t effector; static RotationAxis_t rotation;
 static moteus_motor_t motors[2];
-static motion_result_t active_validation_result[2],ef_validation_result;
+static motion_result_t active_validation_result[2],ef_validation_result,rotation_validation_result;
 static bool rx_pending;
 static bool stop_confirmation[2];
 static uint8_t rx_packet[64];
 static uint32_t bus_off, service_delay_ms;
 static HAL_StatusTypeDef bus_status_result;
 uint32_t HAL_GetTick(void){return fake_now;}
-GPIO_PinState HAL_GPIO_ReadPin(GPIO_TypeDef*p,uint16_t pin){(void)p;(void)pin;return GPIO_PIN_RESET;}
+GPIO_PinState HAL_GPIO_ReadPin(GPIO_TypeDef*p,uint16_t pin){return (p->value&pin)?GPIO_PIN_SET:GPIO_PIN_RESET;}
 HAL_StatusTypeDef HAL_TIM_Encoder_Start(TIM_HandleTypeDef*t,uint32_t c){(void)t;(void)c;++rotary_start_calls;return HAL_OK;}
 HAL_StatusTypeDef HAL_TIM_Encoder_Stop(TIM_HandleTypeDef*t,uint32_t c){(void)t;(void)c;return HAL_OK;}
-void BSP_LED_Off(unsigned i){(void)i;}
-void BSP_LED_Toggle(unsigned i){(void)i;}
+void board_status_led_off(void){}
+void board_status_led_toggle(void){}
+void led_strip_init(void){}
+bool led_strip_set_status(uint8_t r,uint8_t g,uint8_t b){(void)r;(void)g;(void)b;return true;}
+void led_strip_tick(uint32_t n){(void)n;}
+void led_strip_stop(void){}
+bool led_strip_healthy(void){return true;}
+motion_result_t led_strip_last_result(void){return MOTION_OK;}
 HAL_StatusTypeDef HAL_FDCAN_ConfigFilter(FDCAN_HandleTypeDef*a,FDCAN_FilterTypeDef*b){(void)a;(void)b;return HAL_OK;}
 HAL_StatusTypeDef HAL_FDCAN_ConfigGlobalFilter(FDCAN_HandleTypeDef*a,uint32_t b,uint32_t c,uint32_t d,uint32_t e){(void)a;(void)b;(void)c;(void)d;(void)e;return HAL_OK;}
 HAL_StatusTypeDef HAL_FDCAN_ConfigRxFifoOverwrite(FDCAN_HandleTypeDef*a,uint32_t b,uint32_t c){(void)a;(void)b;(void)c;return HAL_OK;}
@@ -56,9 +63,10 @@ void scara_stop(Scara_t*s,motion_result_t reason){
     for(unsigned i=0;i<2;++i)if(s->joint[i]&&(s->joint[i]->holding||s->joint[i]->is_busy||s->joint[i]->stop_required)){
         s->joint[i]->is_busy=false;s->joint[i]->holding=false;s->joint[i]->stop_pending=true;
     }
-    if(s->ef)s->ef->result=reason;
+    if(s->ef){s->ef->result=reason;s->ef->position_valid=false;}
+    if(s->rotation){s->rotation->result=reason;s->rotation->position_valid=false;}
 }
-motion_result_t scara_recover(Scara_t*s,uint32_t n){(void)n;s->fault=MOTION_OK;return MOTION_OK;}
+motion_result_t scara_recover(Scara_t*s,uint32_t n){(void)n;s->fault=MOTION_OK;if(s->ef)s->ef->result=MOTION_UNHOMED;if(s->rotation)s->rotation->result=MOTION_UNHOMED;return MOTION_OK;}
 motion_result_t scara_reference(Scara_t*s,unsigned i,uint32_t n){(void)n;return s->joint[i]->configured?MOTION_OK:MOTION_NOT_CONFIGURED;}
 motion_result_t scara_move_xy(Scara_t*s,float a,float b,uint32_t n){(void)s;(void)a;(void)b;(void)n;++actuator_calls;return MOTION_OK;}
 motion_result_t scara_status(Scara_t*s,uint32_t n){(void)n;return s->fault;}
@@ -79,33 +87,52 @@ motion_result_t end_effector_home(EndEffector_t*e,uint32_t n){(void)n;++actuator
 motion_result_t end_effector_start_z(EndEffector_t*e,float z,uint32_t n){(void)z;(void)n;++actuator_calls;e->result=MOTION_BUSY;return MOTION_OK;}
 motion_result_t end_effector_set_magnet(EndEffector_t*e,bool on){++actuator_calls;e->magnet_on=on;return MOTION_OK;}
 motion_result_t sequence_start(scara_sequence_t*s,const float t[6],uint32_t n){(void)s;(void)t;(void)n;++actuator_calls;return MOTION_OK;}
+motion_result_t sequence_start_oriented(scara_sequence_t*s,const float t[6],float p,float q,uint32_t n){(void)p;(void)q;return sequence_start(s,t,n);}
+motion_result_t rotation_validate_active(const RotationAxis_t*a,uint32_t n){(void)n;assert(a==&rotation);return rotation_validation_result;}
+motion_result_t rotation_prepare_driver(RotationAxis_t*a){++prepare_calls;a->driver_ready=true;return MOTION_OK;}
+motion_result_t rotation_home(RotationAxis_t*a,uint32_t n){(void)n;++actuator_calls;a->position_valid=false;a->result=MOTION_BUSY;return MOTION_OK;}
+motion_result_t rotation_start(RotationAxis_t*a,float angle,uint32_t n){(void)angle;(void)n;++actuator_calls;a->enabled=true;a->result=MOTION_BUSY;return MOTION_OK;}
+motion_result_t scara_move_rotation(Scara_t*s,float angle,uint32_t n){return rotation_start(s->rotation,angle,n);}
 motion_result_t sequence_tick(scara_sequence_t*s,uint32_t n){(void)n;++sequence_ticks;return s->result;}
 
 static hp_reply_t issue(hp_opcode_t op,uint32_t id,uint32_t arg) {
-    hp_command_t c={.opcode=op,.session=10,.id=id,.boot_token=op==HP_STATUS?0:host.boot_token,
+    hp_command_t c={.opcode=op,.session=10,.id=id,.boot_token=(op==HP_STATUS||op==HP_APP_STATUS)?0:host.boot_token,
         .arg=arg,.value={0.1f,0.2f,1,0.3f,0.4f,2}};
     uint8_t f[64];hp_reply_t r;
     assert(hp_encode_command(&c,f));assert(hp_receive(&host,f,64,dispatch,NULL,&r));return r;
 }
 static void fixture(void) {
-    memset(&arm,0,sizeof(arm));memset(joints,0,sizeof(joints));memset(&effector,0,sizeof(effector));
+    memset(&arm,0,sizeof(arm));memset(joints,0,sizeof(joints));memset(&effector,0,sizeof(effector));memset(&rotation,0,sizeof(rotation));
     memset(motors,0,sizeof(motors));memset(stop_confirmation,0,sizeof stop_confirmation);
-    memset(active_validation_result,0,sizeof(active_validation_result));ef_validation_result=MOTION_OK;
+    memset(active_validation_result,0,sizeof(active_validation_result));ef_validation_result=rotation_validation_result=MOTION_OK;
     memset(&displays,0,sizeof(displays));memset((void*)&app_diagnostics,0,sizeof(app_diagnostics));
+    app_game_init(&game);memset(&ui,0,sizeof(ui));inputs_ready=false;input_selection=0;
+    source_square=destination_square=0;labels_valid=local_stop_wait=false;fake_primask=0;
+    memset(fake_gpio,0xff,sizeof(fake_gpio));
     armed=false;ready=false;stage=selected=active_axis=stop_mask=stop_started=0;active_op=0;
     tx_head=tx_count=0;actuator_calls=stop_calls=oled_mask_seen=rotary_start_calls=prepare_calls=sequence_ticks=0;fake_now=100;
     rx_pending=false;bus_off=service_delay_ms=0;bus_status_result=HAL_OK;bus_healthy=true;
     last_tick_ms=fake_now;last_cycles=0;fake_dwt.CYCCNT=0;
-    hp_init(&host,99);arm.joint[0]=&joints[0];arm.joint[1]=&joints[1];arm.ef=&effector;
+    hp_init(&host,99);arm.joint[0]=&joints[0];arm.joint[1]=&joints[1];arm.ef=&effector;arm.rotation=&rotation;
     for(unsigned i=0;i<2;++i){
-        joints[i].configured=true;joints[i].config.feedback_timeout_ms=100;joints[i].config.velocity_tolerance_rad_s=0.01f;
+        joints[i].configured=true;joints[i].calibrated=true;arm.encoder[i].calibration.valid=true;joints[i].config.feedback_timeout_ms=100;joints[i].config.velocity_tolerance_rad_s=0.01f;
         joints[i].motor=&motors[i];joints[i].config.stop_policy=QDD_STOP_COAST;
         joints[i].config.motor_rev_per_joint_rev=1;joints[i].output_valid=true;joints[i].output_ms=fake_now;
         motors[i].result.mode=MOTEUS_MODE_STOPPED;motors[i].result.valid_fields=MOTEUS_FEEDBACK_REQUIRED;
     }
-    effector.configured=true;effector.result=MOTION_OK;effector.position_valid=true;effector.absolute_height=100;
+    rotation.configured=true;rotation.driver_ready=true;rotation.position_valid=true;rotation.result=MOTION_OK;
+    effector.magnet_configured=true;effector.configured=true;effector.result=MOTION_OK;effector.position_valid=true;effector.absolute_height=100;
+    reset_inputs();
     hp_reply_t r=issue(HP_OPEN_SESSION,1,99);assert(r.phase==HP_COMPLETE);
 }
+static void make_game_playing(void) {
+    update_game(fake_now);update_game(fake_now);
+    assert(game.state==APP_GAME_DIFFICULTY);
+    assert(game_event(APP_GAME_EVENT_CONFIRM,0)==MOTION_OK);
+    assert(game_event(APP_GAME_EVENT_START,0)==MOTION_OK);
+    assert(app_game_can_dispatch(&game));
+}
+static void test_application_integration(void);
 int main(void) {
     fixture();hp_reply_t r=issue(HP_ARM,2,1000);
     assert(r.result==MOTION_NOT_CONFIGURED&&!armed&&!actuator_calls);
@@ -114,14 +141,14 @@ int main(void) {
 #if APP_DIAGNOSTIC
     assert(r.result==MOTION_OK&&oled_mask_seen==2&&!actuator_calls);
     assert(selected==(COMPONENT_OLED1|COMPONENT_HOST));
-    for(unsigned component=0;component<18;++component){
+    for(unsigned component=0;component<21;++component){
         assert(select_components(1UL<<component)==MOTION_OK);
         assert(selected==((1UL<<component)|COMPONENT_HOST)&&stage==0&&!actuator_calls);
     }
     assert(select_components(COMPONENT_ALL)==MOTION_OK&&!actuator_calls&&stage==0);
     assert(select_components(0)==MOTION_OK&&selected==COMPONENT_HOST&&!actuator_calls);
     rotary_start_calls=0;
-    r=issue(HP_DIAG_SELECT,5,COMPONENT_ROTARY);assert(r.result==MOTION_OK&&rotary_start_calls==1&&!actuator_calls);
+    r=issue(HP_DIAG_SELECT,5,COMPONENT_ROTARY);assert(r.result==MOTION_OK&&(input_selection&UI_INPUTS_ROTARY)&&!actuator_calls);
     r=issue(HP_DIAG_SELECT,6,1UL<<25);assert(r.result==MOTION_UNSUPPORTED&&!actuator_calls);
     r=issue(HP_DIAG_STAGE,7,1);assert(r.result==MOTION_OK&&stage==1&&!actuator_calls);
     arm.config.wiring_confirmed=arm.config.stop_plan_confirmed=true;
@@ -215,7 +242,8 @@ int main(void) {
     // check expiration itself, including magnet release while carrying a piece.
     const hp_opcode_t actions[]={HP_HOME_Z,HP_MOVE_Z,HP_MOVE_JOINT,HP_MOVE_XY,HP_PICK_PLACE,HP_MAGNET,HP_MAGNET};
     for(unsigned i=0;i<sizeof(actions)/sizeof(actions[0]);++i){
-        fixture();selected=COMPONENT_ALL;arm.selected=selected;stage=3;
+        fixture();selected=COMPONENT_ALL;arm.selected=selected;
+        arm.config.rocker_confirmed=true;arm.config.rocker_run_level=GPIO_PIN_SET;reset_inputs();stage=3;
         arm.config.wiring_confirmed=arm.config.stop_plan_confirmed=true;
         arm.config.sequence.confirmed=true;arm.config.sequence.clearance_mm=50;
         effector.driver_ready=true;effector.magnet_on=(i==6);
@@ -231,7 +259,8 @@ int main(void) {
     const motion_result_t validation_errors[]={MOTION_INVALID,MOTION_COMM,MOTION_STALE,MOTION_TIMEOUT,MOTION_DEVICE_FAULT};
     for(unsigned axis=0;axis<2;++axis)for(unsigned observed=0;observed<sizeof(validation_errors)/sizeof(validation_errors[0]);++observed)
     for(unsigned i=0;i<sizeof(actions)/sizeof(actions[0])+1;++i){
-        fixture();selected=COMPONENT_ALL;arm.selected=selected;stage=3;
+        fixture();selected=COMPONENT_ALL;arm.selected=selected;
+        arm.config.rocker_confirmed=true;arm.config.rocker_run_level=GPIO_PIN_SET;reset_inputs();stage=3;
         arm.config.wiring_confirmed=arm.config.stop_plan_confirmed=true;
         arm.config.sequence.confirmed=true;arm.config.sequence.clearance_mm=50;
         effector.driver_ready=true;effector.magnet_on=(i==6);
@@ -260,12 +289,13 @@ int main(void) {
     // A successful SPI job can cross a health/deadline boundary after the EF
     // tick. Supervision must revalidate before advancing an active sequence.
     for(unsigned error=0;error<sizeof(validation_errors)/sizeof(validation_errors[0]);error++) {
-        fixture();selected=COMPONENT_ALL;arm.selected=selected;stage=3;
+        fixture();selected=COMPONENT_ALL;arm.selected=selected;
+        arm.config.rocker_confirmed=true;arm.config.rocker_run_level=GPIO_PIN_SET;reset_inputs();stage=3;
         arm.config.wiring_confirmed=arm.config.stop_plan_confirmed=true;
         arm.config.sequence.confirmed=true;arm.config.sequence.clearance_mm=50;
         effector.driver_ready=effector.enabled=effector.magnet_on=true;
         r=issue(HP_ARM,2,1000);assert(r.result==MOTION_OK);
-        r=issue(HP_PICK_PLACE,3,0);assert(r.phase==HP_ACCEPTED&&actuator_calls==1);
+        make_game_playing();r=issue(HP_PICK_PLACE,3,0);assert(r.phase==HP_ACCEPTED&&actuator_calls==1);
         arm.sequence.result=MOTION_BUSY;
         assert(effector.result==MOTION_OK);
         ef_validation_result=validation_errors[error];
@@ -281,12 +311,13 @@ int main(void) {
     for(unsigned axis=0;axis<2;++axis)
     for(unsigned error=0;error<sizeof(validation_errors)/sizeof(validation_errors[0]);error++)
     for(unsigned op=0;op<sizeof(completed_ops)/sizeof(completed_ops[0]);op++) {
-        fixture();selected=COMPONENT_ALL;arm.selected=selected;stage=3;
+        fixture();selected=COMPONENT_ALL;arm.selected=selected;
+        arm.config.rocker_confirmed=true;arm.config.rocker_run_level=GPIO_PIN_SET;reset_inputs();stage=3;
         arm.config.wiring_confirmed=arm.config.stop_plan_confirmed=true;
         arm.config.sequence.confirmed=true;arm.config.sequence.clearance_mm=50;
         effector.driver_ready=effector.enabled=effector.magnet_on=true;
         r=issue(HP_ARM,2,1000);assert(r.result==MOTION_OK);
-        r=issue(completed_ops[op],3,0);assert(r.phase==HP_ACCEPTED&&actuator_calls==1);
+        if(completed_ops[op]==HP_PICK_PLACE)make_game_playing();r=issue(completed_ops[op],3,0);assert(r.phase==HP_ACCEPTED&&actuator_calls==1);
         effector.result=arm.sequence.result=MOTION_OK;
         assert(joints[axis].fault==MOTION_OK);
         active_validation_result[axis]=validation_errors[error];
@@ -376,6 +407,130 @@ int main(void) {
     supervise(fake_now);assert(host.active_id==2);
     stop_confirmation[0]=true;supervise(fake_now);assert(!host.active_id);
     r=issue(HP_STOP,2,0);assert(r.phase==HP_COMPLETE&&r.result==MOTION_OK);
+    test_application_integration();
     printf("runtime %s: selection, telemetry, CAN fault ordering, lease/STOP and timing passed\n",APP_DIAGNOSTIC?"diagnostic":"production");
     return 0;
+}
+
+
+static void configured_game_fixture(void) {
+    fixture();
+    selected=COMPONENT_ALL;arm.selected=selected;
+        arm.config.rocker_confirmed=true;arm.config.rocker_run_level=GPIO_PIN_SET;reset_inputs();stage=3;
+    arm.config.wiring_confirmed=arm.config.stop_plan_confirmed=true;
+    arm.config.sequence.confirmed=true;arm.config.sequence.clearance_mm=50;
+    effector.driver_ready=true;
+    reset_inputs();
+}
+static void sample_controls(unsigned count) {
+    for(unsigned i=0;i<count;++i) {
+        ++fake_now;
+        app_inputs_sample_1ms();
+    }
+}
+static void test_application_integration(void) {
+    /* Production cannot dispatch a pick/place just because the drivers are
+     * configured and an ARM lease exists; the operator lifecycle gates it. */
+    configured_game_fixture();
+    hp_reply_t r=issue(HP_ARM,2,1000);assert(r.result==MOTION_OK);
+    update_game(fake_now);update_game(fake_now);
+    assert(game.state==APP_GAME_DIFFICULTY&&!app_game_can_dispatch(&game));
+#if !APP_DIAGNOSTIC
+    r=issue(HP_PICK_PLACE_ORIENTED,3,0);
+    assert(r.result==MOTION_UNHOMED&&!actuator_calls&&!host.active_id);
+#endif
+    r=issue(HP_GAME_CONTROL,4,HP_GAME_SELECT_DIFFICULTY|(3U<<8));
+    assert(r.result==MOTION_OK&&game.difficulty==3);
+    r=issue(HP_GAME_CONTROL,5,HP_GAME_CONFIRM);assert(r.result==MOTION_OK&&game.state==APP_GAME_READY);
+    r=issue(HP_GAME_CONTROL,5,HP_GAME_CONFIRM);assert(game.state==APP_GAME_READY&&!actuator_calls);
+    r=issue(HP_GAME_CONTROL,6,HP_GAME_START);assert(r.result==MOTION_OK&&game.state==APP_GAME_PLAYING);
+    r=issue(HP_APP_STATUS,0,0);
+    assert(r.value[0]==APP_GAME_PLAYING&&r.value[1]==3&&((unsigned)r.value[2]&31U)==31U);
+    assert(isnan(r.value[4])&&isnan(r.value[5]));
+    r=issue(HP_MOVE_LABELS,7,8U|(16U<<6));assert(r.result==MOTION_OK);
+    r=issue(HP_APP_STATUS,0,0);assert(r.value[4]==8&&r.value[5]==16);
+    r=issue(HP_PICK_PLACE_ORIENTED,8,0);
+    assert(r.phase==HP_ACCEPTED&&game.state==APP_GAME_CHILD_BUSY&&actuator_calls==1);
+    r=issue(HP_PICK_PLACE_ORIENTED,8,0);assert(r.phase==HP_ACCEPTED&&actuator_calls==1);
+    arm.sequence.result=MOTION_BUSY;supervise(fake_now);assert(host.active_id==8);
+    arm.sequence.result=MOTION_OK;supervise(fake_now);
+    assert(!host.active_id&&game.state==APP_GAME_PLAYING&&actuator_calls==1);
+    r=issue(HP_PICK_PLACE_ORIENTED,8,0);assert(r.phase==HP_COMPLETE&&r.result==MOTION_OK);
+
+    /* Pause cancels the child identity, waits for STOP proof, and cannot resume
+     * until recovery and reference proofs are restored. Holding magnet stays. */
+    r=issue(HP_PICK_PLACE_ORIENTED,9,0);assert(r.phase==HP_ACCEPTED&&actuator_calls==2);
+    joints[0].holding=true;effector.magnet_on=true;
+    r=issue(HP_GAME_CONTROL,10,HP_GAME_PAUSE);
+    assert(r.phase==HP_ACCEPTED&&local_stop_wait&&host.active_id==10&&!armed);
+    assert(game.state==APP_GAME_PAUSED&&stop_calls==1&&effector.magnet_on);
+    r=issue(HP_PICK_PLACE_ORIENTED,9,0);
+    assert(r.phase==HP_COMPLETE&&r.result==MOTION_CANCELLED&&actuator_calls==2);
+    arm.sequence.result=MOTION_OK;supervise(fake_now);
+    assert(local_stop_wait&&host.active_id==10&&game.state==APP_GAME_PAUSED);
+    r=issue(HP_GAME_CONTROL,11,HP_GAME_RESUME);assert(r.result==MOTION_BUSY);
+    stop_confirmation[0]=true;joints[0].stop_pending=false;
+    supervise(fake_now);assert(!local_stop_wait&&!host.active_id);
+    r=issue(HP_GAME_CONTROL,10,HP_GAME_PAUSE);assert(r.phase==HP_COMPLETE&&r.result==MOTION_OK);
+    r=issue(HP_RECOVER,12,0);assert(r.result==MOTION_OK);
+    r=issue(HP_ARM,13,1000);assert(r.result==MOTION_OK);
+    r=issue(HP_GAME_CONTROL,14,HP_GAME_RESUME);assert(r.result==MOTION_UNHOMED&&game.state==APP_GAME_PAUSED);
+    effector.position_valid=rotation.position_valid=true;
+    effector.result=rotation.result=MOTION_OK;
+    r=issue(HP_GAME_CONTROL,15,HP_GAME_RESUME);
+    assert(r.result==MOTION_OK&&game.state==APP_GAME_PLAYING&&actuator_calls==2&&effector.magnet_on);
+
+    /* Rotation selection, Hall dependency, and a late health failure all use
+     * the same dispatcher and supervision path as the other motion axes. */
+    fixture();stage=2;selected=COMPONENT_HOST;arm.selected=selected;
+    arm.config.wiring_confirmed=arm.config.stop_plan_confirmed=true;
+    arm.config.sequence.confirmed=true;arm.config.sequence.clearance_mm=50;
+    r=issue(HP_PREPARE_ROTATION,2,0);assert(r.result==MOTION_NOT_CONFIGURED&&!prepare_calls);
+    selected|=COMPONENT_ROTATION;arm.selected=selected;
+    r=issue(HP_PREPARE_ROTATION,3,0);assert(r.result==MOTION_OK&&prepare_calls==1);
+    r=issue(HP_ARM,4,1000);assert(r.result==MOTION_OK);
+    r=issue(HP_HOME_ROTATION,5,0);assert(r.result==MOTION_NOT_CONFIGURED&&!actuator_calls);
+    selected|=COMPONENT_HALL_EF;arm.selected=selected;
+    r=issue(HP_MOVE_ROTATION,6,0);assert(r.phase==HP_ACCEPTED&&actuator_calls==1);
+    rotation_validation_result=MOTION_STALE;supervise(fake_now);
+    assert(!armed&&!host.active_id&&arm.fault==MOTION_STALE&&stop_calls==1);
+    r=issue(HP_MOVE_ROTATION,6,0);assert(r.phase==HP_COMPLETE&&r.result==MOTION_STALE);
+    r=issue(HP_ARM,7,1000);assert(r.result==MOTION_STALE&&!armed);
+
+    /* A confirmed software rocker inhibits ARM and stops existing authority.
+     * The real 1 ms sampler and debounce produce the transition. */
+    fixture();selected=COMPONENT_ROCKER|COMPONENT_HOST;arm.selected=selected;stage=2;
+    arm.config.wiring_confirmed=arm.config.stop_plan_confirmed=true;
+    arm.config.rocker_confirmed=true;arm.config.rocker_run_level=GPIO_PIN_SET;
+    reset_inputs();arm.config.rocker_confirmed=false;
+    r=issue(HP_ARM,2,1000);assert(r.result==MOTION_NOT_CONFIGURED&&!armed);
+    arm.config.rocker_confirmed=true;
+    r=issue(HP_ARM,3,1000);assert(r.result==MOTION_OK);
+    fake_gpio[1].value&=~ROCKER_SWITCH_Pin;sample_controls(25);inputs(fake_now);
+    assert(rocker_inhibits()&&!armed&&stop_calls==1);
+    r=issue(HP_ARM,4,1000);assert(r.result==MOTION_UNHOMED&&!armed);
+
+    /* A negative physical quadrature detent stays signed through PROBE. */
+    fixture();selected=COMPONENT_ROTARY|COMPONENT_HOST;arm.selected=selected;reset_inputs();
+    const uint8_t negative_ab[]={2,0,1,3};
+    for(unsigned i=0;i<4;++i) {
+        fake_gpio[1].value&=~(ROT_A_GPIO_Pin|ROT_B_GPIO_Pin);
+        if(negative_ab[i]&2U)fake_gpio[1].value|=ROT_A_GPIO_Pin;
+        if(negative_ab[i]&1U)fake_gpio[1].value|=ROT_B_GPIO_Pin;
+        sample_controls(1);
+    }
+    inputs(fake_now);r=issue(HP_PROBE,2,0);
+    assert(app_diagnostics.rotary_count==-1&&r.value[4]==-1.0f);
+
+    /* Local stop is consumed before a FIFO command; simultaneous start/stop
+     * buttons cannot turn a queued magnet request into an output change. */
+    configured_game_fixture();r=issue(HP_ARM,2,1000);assert(r.result==MOTION_OK);
+    make_game_playing();
+    fake_gpio[1].value&=~(BUTTON1_Pin|BUTTON2_Pin);sample_controls(25);
+    hp_command_t c={.opcode=HP_MAGNET,.session=10,.id=3,.boot_token=99,.arg=1};
+    assert(hp_encode_command(&c,rx_packet));rx_pending=true;ready=true;
+    last_tick_ms=fake_now;app_tick();
+    assert(!rx_pending&&!armed&&!actuator_calls&&!effector.magnet_on&&stop_calls==1);
+    assert(game.state==APP_GAME_PAUSED);
+    assert((read_input_levels()&3U)==3U&&(input_selection&3U)==0); /* Absent planar Halls are never sampled. */
 }

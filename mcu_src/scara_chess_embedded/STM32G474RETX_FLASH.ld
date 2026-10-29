@@ -44,6 +44,7 @@ _Min_Stack_Size = 0x400; /* required amount of stack */
 /* Memories definition */
 MEMORY
 {
+  /* DS12288 section 3.5: 80K SRAM1 + 16K SRAM2 + 32K CCM SBUS alias. */
   RAM    (xrw)    : ORIGIN = 0x20000000,   LENGTH = 128K
   FLASH    (rx)    : ORIGIN = 0x8000000,   LENGTH = 512K
 }
@@ -148,6 +149,8 @@ SECTIONS
     _edata = .;        /* define a global symbol at data end */
 
   } >RAM AT> FLASH
+
+  ASSERT(LOADADDR(.data) + SIZEOF(.data) <= ORIGIN(FLASH) + LENGTH(FLASH), "FLASH load image exceeds selected device")
 
   /* Uninitialized data section into "RAM" Ram type memory */
   . = ALIGN(4);

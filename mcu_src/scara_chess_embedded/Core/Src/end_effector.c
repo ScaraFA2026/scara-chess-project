@@ -221,7 +221,7 @@ motion_result_t end_effector_stop(EndEffector_t *ef, motion_result_t reason) {
 motion_result_t end_effector_validate_active(const EndEffector_t *ef, uint32_t now) {
     if (!ef) return MOTION_INVALID;
     if (ef->enabled && ef->result != MOTION_OK && ef->result != MOTION_BUSY &&
-        ef->result != MOTION_UNHOMED) return ef->result;
+        ef->result != MOTION_UNHOMED && ef->result != MOTION_CANCELLED) return ef->result;
     if (!ef->driver_ready) return MOTION_OK;
     bool home = ef->phase >= EF_HOME_SETUP;
     if (ef->phase != EF_IDLE && (uint32_t)(now - ef->start_ms) >=

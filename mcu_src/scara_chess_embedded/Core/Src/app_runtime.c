@@ -1,5 +1,8 @@
 #include "app_runtime.h"
 #include "app_build.h"
+#include "app_game.h"
+#include "ui_inputs.h"
+#include "led_strip.h"
 #include "host_protocol.h"
 #include "main.h"
 #include "oled.h"
@@ -9,11 +12,16 @@
 #include <string.h>
 extern FDCAN_HandleTypeDef hfdcan1;
 extern SPI_HandleTypeDef hspi3;
-extern TIM_HandleTypeDef htim4;
 volatile app_diagnostics_t app_diagnostics;
 static Scara_t arm;
 static hp_context_t host;
 static OledBank displays;
+static app_game_t game;
+static ui_inputs_t ui;
+static volatile bool inputs_ready;
+static volatile uint16_t input_selection;
+static uint8_t source_square, destination_square;
+static bool labels_valid, local_stop_wait;
 static bool armed, ready, bus_healthy;
 static uint32_t lease_started, lease_ms, stage, selected, active_axis;
 static hp_opcode_t active_op;
@@ -24,13 +32,17 @@ static uint32_t display_dirty;
 static uint8_t tx_queue[8][64];
 static unsigned tx_head, tx_count;
 static void fail(motion_result_t reason);
+static void update_game(uint32_t now);
+static void game_actions(uint32_t actions);
+static motion_result_t game_event(app_game_event_t event, int32_t arg);
+static bool rocker_inhibits(void);
 static uint32_t elapsed_us(uint32_t cycles) { return cycles / (SystemCoreClock / 1000000U); }
 static void telemetry(hp_reply_t *r) {
     uint32_t now = HAL_GetTick();
     r->flags = (armed ? 1U : 0U) | (APP_DIAGNOSTIC ? 2U : 0U) |
                (arm.ef && arm.ef->position_valid ? 4U : 0U) |
                (arm.ef && arm.ef->magnet_on ? 8U : 0U) | (uint16_t)(stage << 4) |
-               (uint16_t)(arm.sequence.stage << 8);
+               (uint16_t)(arm.sequence.stage << 8) | (uint16_t)(game.state << 12);
     r->detail = selected | ((uint32_t)arm.fault << 24);
     for (unsigned i = 0; i < 2; ++i) {
         QDDJoint_t *j = arm.joint[i];
@@ -57,6 +69,13 @@ static void queue_reply(const hp_reply_t *r) {
 static void finish(motion_result_t result) {
     if (!host.active_id)
         return;
+    if ((active_op == HP_PICK_PLACE || active_op == HP_PICK_PLACE_ORIENTED) &&
+        game.state == APP_GAME_CHILD_BUSY) {
+        uint32_t actions;
+        (void)app_game_event(&game, result == MOTION_OK ? APP_GAME_EVENT_CHILD_COMPLETE :
+                            APP_GAME_EVENT_CHILD_FAILED, result == MOTION_OK ? 0 : result, &actions);
+        /* Failure has already stopped the mechanism through fail(). */
+    }
     hp_reply_t t = {0}, r;
     telemetry(&t);
     if (hp_complete(&host, host.active_id, result, &t, &r))
@@ -65,8 +84,10 @@ static void finish(motion_result_t result) {
 }
 static void fail(motion_result_t reason) {
     armed = false;
-    if (arm.fault == MOTION_OK)
+    if (arm.fault == MOTION_OK || arm.fault == MOTION_CANCELLED)
         scara_stop(&arm, reason);
+    uint32_t actions;
+    (void)app_game_event(&game, APP_GAME_EVENT_FAULT, reason, &actions);
     finish(reason);
 }
 void app_emergency_halt(void) {
@@ -77,6 +98,11 @@ void app_emergency_halt(void) {
         TIM1->CR1 &= ~TIM_CR1_CEN;
         TIM1->CCER &= ~TIM_CCER_CC1E;
         TIM1->BDTR &= ~TIM_BDTR_MOE;
+    }
+    if (RCC->APB1ENR1 & RCC_APB1ENR1_TIM3EN) {
+        TIM3->CR1 &= ~TIM_CR1_CEN;
+        TIM3->CCER &= ~TIM_CCER_CC2E;
+        TIM3->DIER = 0;
     }
 }
 static uint32_t boot_token(void) {
@@ -137,12 +163,129 @@ static bool can_start(void) {
            HAL_FDCAN_EnableTxDelayCompensation(&hfdcan1) == HAL_OK &&
            HAL_FDCAN_Start(&hfdcan1) == HAL_OK;
 }
+static uint8_t read_input_levels(void) {
+    /* Bits 0/1 retain the legacy Hall telemetry positions, but these sensors
+     * do not exist on Rev C.1. Never read their former pins as live sensors. */
+    const uint16_t pins[] = {J2_HALL_Pin, BUTTON1_Pin, BUTTON2_Pin,
+                            ROCKER_SWITCH_Pin, ROT_BTN_Pin, EF_HALL_Pin};
+    GPIO_TypeDef *ports[] = {GPIOC, GPIOB, GPIOB, GPIOB, GPIOB, GPIOC};
+    uint8_t raw = 3U;
+    for (unsigned i = 0; i < 6; ++i)
+        if (HAL_GPIO_ReadPin(ports[i], pins[i]) == GPIO_PIN_SET)
+            raw |= (uint8_t)(1U << (i + 2U));
+    return raw;
+}
+static uint8_t read_rotary_ab(void) {
+    return (uint8_t)((HAL_GPIO_ReadPin(GPIOB, ROT_A_GPIO_Pin) == GPIO_PIN_SET ? 2U : 0U) |
+                     (HAL_GPIO_ReadPin(GPIOB, ROT_B_GPIO_Pin) == GPIO_PIN_SET ? 1U : 0U));
+}
+static void reset_inputs(void) {
+    uint16_t mask = 0;
+    const uint32_t components[] = {0, 0, COMPONENT_HALL2, COMPONENT_BUTTON1,
+        COMPONENT_BUTTON2, COMPONENT_ROCKER, COMPONENT_ROTARY, COMPONENT_HALL_EF};
+    for (unsigned i = 2; i < 8; ++i)
+        if (selected & components[i])
+            mask |= (uint16_t)(1U << i);
+    if (selected & COMPONENT_ROTARY)
+        mask |= UI_INPUTS_ROTARY;
+    uint32_t irq = __get_PRIMASK();
+    __disable_irq();
+    input_selection = mask;
+    ui_inputs_init(&ui, read_input_levels(), read_rotary_ab(), mask, 0xffU, HAL_GetTick());
+    app_diagnostics.raw_inputs = ui.snapshot.raw_levels;
+    app_diagnostics.stable_inputs = ui.snapshot.stable_levels;
+    inputs_ready = true;
+    __set_PRIMASK(irq);
+}
+void app_inputs_sample_1ms(void) {
+    if (inputs_ready)
+        ui_inputs_sample(&ui, read_input_levels(), read_rotary_ab(), input_selection, HAL_GetTick());
+}
+static bool rocker_inhibits(void) {
+    return (selected & COMPONENT_ROCKER) && arm.config.rocker_confirmed &&
+           (((app_diagnostics.stable_inputs >> 5) & 1U) !=
+            (arm.config.rocker_run_level == GPIO_PIN_SET ? 1U : 0U));
+}
+static void cancel_for_game(void) {
+    armed = false;
+    if (host.active_id && (active_op == HP_STOP || active_op == HP_DISARM ||
+                          (active_op == HP_GAME_CONTROL && local_stop_wait)))
+        return; /* Preserve the original stop identity, proof and deadline. */
+    if (!local_stop_wait) {
+        stop_mask = 0;
+        for (unsigned i = 0; i < 2; ++i)
+            if (arm.joint[i] && (arm.joint[i]->holding || arm.joint[i]->is_busy ||
+                arm.joint[i]->stop_pending || arm.joint[i]->stop_required))
+                stop_mask |= 1U << i;
+        stop_started = HAL_GetTick();
+        local_stop_wait = stop_mask != 0;
+        if (arm.fault == MOTION_OK)
+            scara_stop(&arm, MOTION_CANCELLED);
+    }
+    if (arm.fault != MOTION_OK && arm.fault != MOTION_CANCELLED) {
+        uint32_t actions;
+        (void)app_game_event(&game, APP_GAME_EVENT_FAULT, arm.fault, &actions);
+    }
+    /* The interrupted command is final and must never be replayed on RESUME.
+     * game has already transitioned out of CHILD_BUSY before this completion. */
+    finish(arm.fault == MOTION_CANCELLED ? MOTION_CANCELLED : arm.fault);
+}
+static void game_actions(uint32_t actions) {
+    if (actions & APP_GAME_ACTION_STOP)
+        cancel_for_game();
+}
+static motion_result_t game_event(app_game_event_t event, int32_t arg) {
+    uint32_t actions = 0;
+    motion_result_t result = app_game_event(&game, event, arg, &actions);
+    if (result == MOTION_OK)
+        game_actions(actions);
+    if (result == MOTION_OK && arm.fault != MOTION_OK && arm.fault != MOTION_CANCELLED)
+        return arm.fault;
+    return result;
+}
+static void update_game(uint32_t now) {
+    const uint32_t required = COMPONENT_ARM | COMPONENT_ROTATION | COMPONENT_HALL_EF;
+    bool configured = (selected & required) == required && arm.config.wiring_confirmed &&
+        arm.config.stop_plan_confirmed && arm.config.sequence.confirmed &&
+        arm.joint[0] && arm.joint[0]->configured && arm.joint[1] && arm.joint[1]->configured &&
+        arm.ef && arm.ef->configured && arm.ef->magnet_configured &&
+        arm.rotation && arm.rotation->configured && arm.encoder[0].calibration.valid &&
+        arm.encoder[1].calibration.valid;
+    bool referenced = configured && arm.ef->position_valid && arm.rotation->position_valid;
+    for (unsigned i = 0; i < 2 && referenced; ++i) {
+        referenced = arm.joint[i]->calibrated && arm.joint[i]->output_valid &&
+            now - arm.joint[i]->output_ms < arm.joint[i]->config.feedback_timeout_ms;
+        motion_result_t health = qdd_status(arm.joint[i], now);
+        referenced = referenced && (health == MOTION_OK || health == MOTION_BUSY);
+    }
+    app_game_environment_t environment = {
+        .configured = configured,
+        .drivers_ready = arm.ef && arm.ef->driver_ready && arm.rotation && arm.rotation->driver_ready,
+        .referenced = referenced && !local_stop_wait && arm.fault != MOTION_CANCELLED,
+        .host_connected = bus_healthy && host.session != 0,
+        .armed = armed && !rocker_inhibits(),
+        .fault = arm.fault == MOTION_CANCELLED ? MOTION_OK : arm.fault
+    };
+    game_actions(app_game_update(&game, &environment));
+}
+static void application_status(hp_reply_t *r) {
+    r->value[0] = (float)game.state;
+    r->value[1] = (float)game.difficulty;
+    r->value[2] = (float)((game.environment.configured ? 1U : 0U) |
+        (game.environment.drivers_ready ? 2U : 0U) | (game.environment.referenced ? 4U : 0U) |
+        (game.environment.host_connected ? 8U : 0U) | (game.environment.armed ? 16U : 0U) |
+        (local_stop_wait ? 32U : 0U) | (rocker_inhibits() ? 64U : 0U));
+    r->value[3] = arm.rotation && arm.rotation->position_valid ? arm.rotation->absolute_angle : NAN;
+    r->value[4] = labels_valid ? (float)source_square : NAN;
+    r->value[5] = labels_valid ? (float)destination_square : NAN;
+}
 static motion_result_t select_components(uint32_t mask) {
     if (mask & ~COMPONENT_ALL)
         return MOTION_UNSUPPORTED;
     if (armed || host.active_id)
         return MOTION_BUSY;
     if ((arm.ef && (arm.ef->enabled || arm.ef->magnet_on)) ||
+        (arm.rotation && arm.rotation->enabled) || local_stop_wait ||
         (arm.joint[0] &&
          (arm.joint[0]->holding || arm.joint[0]->is_busy || arm.joint[0]->stop_pending || arm.joint[0]->stop_required)) ||
         (arm.joint[1] &&
@@ -175,13 +318,11 @@ static motion_result_t select_components(uint32_t mask) {
                     display_dirty |= 0xffUL << (i * 8);
                 }
     }
-    if (selected & COMPONENT_ROTARY) {
-        if (HAL_TIM_Encoder_Start(&htim4, TIM_CHANNEL_ALL) != HAL_OK)
-            return MOTION_DEVICE_FAULT;
-    } else
-        (void)HAL_TIM_Encoder_Stop(&htim4, TIM_CHANNEL_ALL);
+    reset_inputs();
+    if (!(selected & COMPONENT_LED_STRIP))
+        led_strip_stop();
     if (!(selected & COMPONENT_LED))
-        BSP_LED_Off(LED_GREEN);
+        board_status_led_off();
     /* HAL/SPI success never asserts that an OLED is physically connected. */
     return MOTION_OK;
 }
@@ -194,6 +335,10 @@ static motion_result_t dispatch_action(void *user, const hp_command_t *c, hp_rep
     *pending = false;
     if (c->opcode == HP_STATUS)
         return MOTION_OK;
+    if (c->opcode == HP_APP_STATUS) {
+        application_status(r);
+        return MOTION_OK;
+    }
     if (c->opcode == HP_OPEN_SESSION)
         return armed || host.active_id ? MOTION_BUSY : MOTION_OK;
     if (c->opcode == HP_DIAG_SELECT) {
@@ -225,7 +370,8 @@ static motion_result_t dispatch_action(void *user, const hp_command_t *c, hp_rep
         return MOTION_OK;
     }
     if (c->opcode == HP_STOP || c->opcode == HP_DISARM) {
-        bool stopping = host.active_id && (active_op == HP_STOP || active_op == HP_DISARM);
+        bool stopping = local_stop_wait ||
+            (host.active_id && (active_op == HP_STOP || active_op == HP_DISARM));
         if (!stopping)
             stop_mask = 0;
         for (unsigned i = 0; i < 2; ++i)
@@ -233,6 +379,7 @@ static motion_result_t dispatch_action(void *user, const hp_command_t *c, hp_rep
                 (arm.joint[i]->holding || arm.joint[i]->is_busy || arm.joint[i]->stop_pending || arm.joint[i]->stop_required))
                 stop_mask |= 1U << i;
         armed = false;
+        local_stop_wait = false;
         if (!stopping) {
             scara_stop(&arm, MOTION_DEVICE_FAULT);
             stop_started = now;
@@ -243,28 +390,82 @@ static motion_result_t dispatch_action(void *user, const hp_command_t *c, hp_rep
         telemetry(r);
         return MOTION_OK;
     }
-    if (c->opcode == HP_PREPARE_Z) {
+    if (c->opcode == HP_PREPARE_Z || c->opcode == HP_PREPARE_ROTATION) {
         if (armed || host.active_id || (arm.ef && (arm.ef->enabled || arm.ef->magnet_on)) ||
+            (arm.rotation && arm.rotation->enabled) || local_stop_wait ||
             (arm.joint[0] &&
              (arm.joint[0]->holding || arm.joint[0]->is_busy || arm.joint[0]->stop_pending || arm.joint[0]->stop_required)) ||
             (arm.joint[1] &&
              (arm.joint[1]->holding || arm.joint[1]->is_busy || arm.joint[1]->stop_pending || arm.joint[1]->stop_required)))
             return MOTION_BUSY;
-        if (!selected_all(COMPONENT_Z))
+        if (!selected_all(c->opcode == HP_PREPARE_Z ? COMPONENT_Z : COMPONENT_ROTATION))
             return MOTION_NOT_CONFIGURED;
-        return end_effector_prepare_driver(arm.ef);
+        return c->opcode == HP_PREPARE_Z ? end_effector_prepare_driver(arm.ef) :
+                                         rotation_prepare_driver(arm.rotation);
     }
     if (c->opcode == HP_RECOVER) {
         if (armed || host.active_id)
             return MOTION_BUSY;
         if (!bus_healthy)
             return MOTION_COMM;
-        return scara_recover(&arm, now);
+        if (local_stop_wait)
+            return MOTION_BUSY;
+        motion_result_t recovered = scara_recover(&arm, now);
+        if (recovered == MOTION_OK) {
+            update_game(now);
+            if (game.state == APP_GAME_FAULT)
+                (void)game_event(APP_GAME_EVENT_RECOVER, 0);
+        }
+        return recovered;
     }
     if (c->opcode == HP_REFERENCE) {
         if (armed || host.active_id)
             return MOTION_BUSY;
         return scara_reference(&arm, c->arg, now);
+    }
+    if (c->opcode == HP_MOVE_LABELS) {
+        source_square = (uint8_t)(c->arg & 63U);
+        destination_square = (uint8_t)((c->arg >> 6) & 63U);
+        labels_valid = true;
+        return MOTION_OK;
+    }
+    if (c->opcode == HP_GAME_CONTROL) {
+        /* Exact retries are handled by protocol history. A new PAUSE identity
+         * cannot take ownership of an outstanding stop acknowledgement. */
+        if (local_stop_wait || (host.active_id && (active_op == HP_STOP || active_op == HP_DISARM ||
+                                                 active_op == HP_GAME_CONTROL)))
+            return MOTION_BUSY;
+        /* Catch an expired lease before START/RESUME can observe stale authority. */
+        if (armed && now - lease_started >= lease_ms)
+            fail(MOTION_TIMEOUT);
+        for (unsigned i = 0; i < 2; ++i)
+            if ((selected & (COMPONENT_QDD0 << i)) && arm.joint[i]) {
+                motion_result_t health = qdd_validate_active(arm.joint[i], now);
+                if (health != MOTION_OK)
+                    fail(health);
+            }
+        if ((selected & COMPONENT_Z) && arm.ef) {
+            motion_result_t health = end_effector_validate_active(arm.ef, now);
+            if (health != MOTION_OK)
+                fail(health);
+        }
+        if ((selected & COMPONENT_ROTATION) && arm.rotation) {
+            motion_result_t health = rotation_validate_active(arm.rotation, now);
+            if (health != MOTION_OK)
+                fail(health);
+        }
+        update_game(now);
+        const app_game_event_t events[] = {APP_GAME_EVENT_SELECT_DIFFICULTY,
+            APP_GAME_EVENT_CONFIRM, APP_GAME_EVENT_START, APP_GAME_EVENT_PAUSE,
+            APP_GAME_EVENT_RESUME, APP_GAME_EVENT_GAME_OVER, APP_GAME_EVENT_RESET,
+            APP_GAME_EVENT_RECOVER};
+        unsigned action = c->arg & 255U;
+        motion_result_t result = game_event(events[action - 1U], (int32_t)(c->arg >> 8));
+        if (result == MOTION_OK && local_stop_wait) {
+            active_op = HP_GAME_CONTROL;
+            *pending = true;
+        }
+        return result;
     }
     if (c->opcode == HP_ARM && host.active_id && !armed)
         return MOTION_BUSY; /* Preserve an outstanding STOP acknowledgement. */
@@ -289,6 +490,13 @@ static motion_result_t dispatch_action(void *user, const hp_command_t *c, hp_rep
             return fault;
         }
     }
+    if ((selected & COMPONENT_ROTATION) && arm.rotation) {
+        motion_result_t fault = rotation_validate_active(arm.rotation, now);
+        if (fault != MOTION_OK) {
+            fail(fault);
+            return fault;
+        }
+    }
     if (c->opcode == HP_ARM) {
         /* A new identity can extend an already-authorized, unexpired session.
          * Expiration is checked here as well as in supervise: receive processing
@@ -301,6 +509,10 @@ static motion_result_t dispatch_action(void *user, const hp_command_t *c, hp_rep
         }
         if (!bus_healthy)
             return MOTION_COMM;
+        if (local_stop_wait || rocker_inhibits())
+            return MOTION_UNHOMED;
+        if ((selected & COMPONENT_ROCKER) && !arm.config.rocker_confirmed)
+            return MOTION_NOT_CONFIGURED;
         if (arm.fault != MOTION_OK)
             return arm.fault;
         if (!host.boot_token || !arm.config.wiring_confirmed || !arm.config.stop_plan_confirmed)
@@ -338,6 +550,23 @@ static motion_result_t dispatch_action(void *user, const hp_command_t *c, hp_rep
             return MOTION_NOT_CONFIGURED;
         result = end_effector_start_z(arm.ef, c->value[0], now);
         break;
+    case HP_HOME_ROTATION:
+        if (!selected_all(COMPONENT_ROTATION | COMPONENT_HALL_EF) || !arm.rotation)
+            return MOTION_NOT_CONFIGURED;
+        if (!arm.rotation->driver_ready)
+            return MOTION_NOT_CONFIGURED;
+        /* Production homing must also keep the tool clear of the board. */
+        if ((!APP_DIAGNOSTIC || stage >= 3) &&
+            (!arm.config.sequence.confirmed || !scara_clearance(&arm, arm.config.sequence.clearance_mm)))
+            return MOTION_UNHOMED;
+        result = rotation_home(arm.rotation, now);
+        break;
+    case HP_MOVE_ROTATION:
+        if (!selected_all(COMPONENT_ROTATION))
+            return MOTION_NOT_CONFIGURED;
+        result = APP_DIAGNOSTIC && stage == 2 ? rotation_start(arm.rotation, c->value[0], now) :
+                 scara_move_rotation(&arm, c->value[0], now);
+        break;
     case HP_MOVE_JOINT:
         if (!selected_all((COMPONENT_QDD0 | COMPONENT_ENCODER0) << c->arg))
             return MOTION_NOT_CONFIGURED;
@@ -355,9 +584,16 @@ static motion_result_t dispatch_action(void *user, const hp_command_t *c, hp_rep
         result = scara_move_xy(&arm, c->value[0], c->value[1], now);
         break;
     case HP_PICK_PLACE:
+    case HP_PICK_PLACE_ORIENTED:
         if (APP_DIAGNOSTIC && stage < 3)
             return MOTION_INVALID;
-        result = sequence_start(&arm.sequence, c->value, now);
+        update_game(now);
+        if (!APP_DIAGNOSTIC && !app_game_can_dispatch(&game))
+            return MOTION_UNHOMED;
+        result = c->opcode == HP_PICK_PLACE ? sequence_start(&arm.sequence, c->value, now) :
+                 sequence_start_oriented(&arm.sequence, c->value, c->value[6], c->value[7], now);
+        if (result == MOTION_OK && game.state == APP_GAME_PLAYING)
+            (void)game_event(APP_GAME_EVENT_CHILD_STARTED, 0);
         break;
     case HP_MAGNET:
         if (!selected_all(COMPONENT_MAGNET))
@@ -384,7 +620,7 @@ static motion_result_t dispatch(void *user, const hp_command_t *c, hp_reply_t *r
     telemetry(&current);
     r->flags = current.flags;
     r->detail = current.detail;
-    if (c->opcode != HP_PROBE)
+    if (c->opcode != HP_PROBE && c->opcode != HP_APP_STATUS)
         memcpy(r->value, current.value, sizeof(r->value));
     return result;
 }
@@ -447,62 +683,91 @@ static void poll_can(void) {
     check_bus_health();
 }
 static void inputs(uint32_t now) {
-    static uint32_t candidate[7], since[7];
-    GPIO_TypeDef *ports[] = {GPIOA, GPIOC, GPIOC, GPIOB, GPIOB, GPIOB, GPIOB};
-    const uint16_t pins[] = {J0_HALL_Pin, J1_HALL_Pin,       J2_HALL_Pin, BUTTON1_Pin,
-                             BUTTON2_Pin, ROCKER_SWITCH_Pin, ROT_BTN_Pin};
-    const uint32_t masks[] = {COMPONENT_HALL0,   COMPONENT_HALL1,   COMPONENT_HALL2,
-                              COMPONENT_BUTTON1, COMPONENT_BUTTON2, COMPONENT_ROCKER,
-                              COMPONENT_ROTARY};
-    for (unsigned i = 0; i < 7; ++i)
-        if (selected & masks[i]) {
-            uint32_t level = HAL_GPIO_ReadPin(ports[i], pins[i]) == GPIO_PIN_SET;
-            app_diagnostics.raw_inputs = (app_diagnostics.raw_inputs & ~(1U << i)) | (level << i);
-            if (candidate[i] != level) {
-                candidate[i] = level;
-                since[i] = now;
-            }
-            if (now - since[i] >= 20)
-                app_diagnostics.stable_inputs =
-                    (app_diagnostics.stable_inputs & ~(1U << i)) | (level << i);
-        }
-    if (selected & COMPONENT_ROTARY)
-        app_diagnostics.rotary_count = __HAL_TIM_GET_COUNTER(&htim4);
+    ui_inputs_snapshot_t snapshot;
+    uint32_t irq = __get_PRIMASK();
+    __disable_irq();
+    ui_inputs_take(&ui, &snapshot);
+    __set_PRIMASK(irq);
+    app_diagnostics.raw_inputs = snapshot.raw_levels;
+    app_diagnostics.stable_inputs = snapshot.stable_levels;
+    app_diagnostics.rotary_count = snapshot.rotary_count;
+    app_diagnostics.input_missed_samples = snapshot.missed_samples;
+    app_diagnostics.input_illegal_transitions = snapshot.illegal_transitions;
+    app_diagnostics.input_saturated = snapshot.saturated;
+    update_game(now);
+    /* GPIO controls cannot substitute for a physical emergency stop. */
+    if ((snapshot.pressed & (1U << 4)) || (armed && rocker_inhibits())) {
+        (void)game_event(APP_GAME_EVENT_STOP, 0);
+        return;
+    }
+    if (snapshot.rotary_delta)
+        (void)game_event(APP_GAME_EVENT_ROTATE, snapshot.rotary_delta);
+    if (snapshot.pressed & ((1U << 3) | (1U << 6)))
+        (void)game_event(APP_GAME_EVENT_BUTTON, 0);
 }
 static void passive(uint32_t now) {
-    inputs(now);
+    if (selected & COMPONENT_LED_STRIP) {
+        if (game.state == APP_GAME_FAULT)
+            (void)led_strip_set_status(25, 0, 0);
+        else if (game.state == APP_GAME_PAUSED || game.state == APP_GAME_SETUP)
+            (void)led_strip_set_status(18, 8, 0);
+        else if (game.state == APP_GAME_PLAYING || game.state == APP_GAME_CHILD_BUSY)
+            (void)led_strip_set_status(0, 0, 20);
+        else
+            (void)led_strip_set_status(0, 18, 0);
+    }
+    led_strip_tick(now); /* Includes the black frame queued on deselection. */
     if (now - last_probe >= 100) {
         last_probe = now;
         if (selected & COMPONENT_Z)
             app_diagnostics.component_result[5] =
                 arm.ef->driver_ready ? arm.ef->result : arm.probe_result;
         if (selected & COMPONENT_LED)
-            BSP_LED_Toggle(LED_GREEN);
+            board_status_led_toggle();
     }
     if (displays.ready) {
         static uint32_t last_state = UINT32_MAX, last_command = UINT32_MAX;
         uint32_t state =
-            (uint32_t)arm.sequence.stage | ((uint32_t)arm.fault << 8) | (armed ? 0x10000U : 0U);
+            (uint32_t)arm.sequence.stage | ((uint32_t)arm.fault << 8) | (armed ? 0x10000U : 0U) |
+            ((uint32_t)game.state << 17) | ((uint32_t)game.difficulty << 21);
+        static uint32_t last_labels = UINT32_MAX;
+        uint32_t labels = (labels_valid ? 0x10000U : 0U) | source_square | ((uint32_t)destination_square << 8);
         bool changed = state != last_state || host.active_id != last_command;
-        if ((!APP_DIAGNOSTIC && changed) ||
+        changed = changed || labels != last_labels;
+        if (changed ||
             (stage >= 1 && now - last_display >= 100 && !display_dirty)) {
             last_state = state;
             last_command = host.active_id;
+            last_labels = labels;
             last_display = now;
             for (unsigned i = 0; i < 3; ++i)
                 if (displays.selected_mask & (1U << i)) {
                     char text[48];
-                    snprintf(text, sizeof(text), "%u cmd %lu stage %u fault %u", i + 1,
-                             (unsigned long)host.active_id, (unsigned)arm.sequence.stage,
-                             (unsigned)arm.fault);
+                    if (APP_DIAGNOSTIC)
+                        snprintf(text, sizeof(text), "%u cmd %lu stage %u fault %u", i + 1,
+                                 (unsigned long)host.active_id, (unsigned)arm.sequence.stage,
+                                 (unsigned)arm.fault);
+                    else
+                        snprintf(text, sizeof(text), "SCARA %s", app_game_state_name(game.state));
                     (void)oled_clear(&displays, (OledId)i);
                     (void)oled_text(&displays, (OledId)i, 0, 0, text);
-                    snprintf(text, sizeof(text), "armed %u config %lu", armed ? 1U : 0U,
-                             (unsigned long)app_diagnostics.configuration_bits);
+                    if (i == 0 && !APP_DIAGNOSTIC)
+                        snprintf(text, sizeof(text), "Difficulty %u  %s", game.difficulty,
+                                 app_game_setup_ready(&game) ? "Setup ready" : "Setup required");
+                    else if (i == 1 && labels_valid && !APP_DIAGNOSTIC)
+                        snprintf(text, sizeof(text), "Move %c%u to %c%u", 'a' + source_square % 8,
+                            1U + source_square / 8, 'a' + destination_square % 8, 1U + destination_square / 8);
+                    else
+                        snprintf(text, sizeof(text), "armed %u config %lu", armed ? 1U : 0U,
+                                 (unsigned long)app_diagnostics.configuration_bits);
                     (void)oled_text(&displays, (OledId)i, 0, 16, text);
-                    snprintf(text, sizeof(text), "inputs %lu loop max %lu us",
-                             (unsigned long)app_diagnostics.stable_inputs,
-                             (unsigned long)app_diagnostics.max_loop_us);
+                    if (!APP_DIAGNOSTIC)
+                        snprintf(text, sizeof(text), "Step %u  fault %u", (unsigned)arm.sequence.stage,
+                                 (unsigned)arm.fault);
+                    else
+                        snprintf(text, sizeof(text), "inputs %lu loop max %lu us",
+                                 (unsigned long)app_diagnostics.stable_inputs,
+                                 (unsigned long)app_diagnostics.max_loop_us);
                     (void)oled_text(&displays, (OledId)i, 0, 32, text);
                     display_dirty |= 0xffUL << (i * 8);
                 }
@@ -523,7 +788,7 @@ static void supervise(uint32_t now) {
     }
     for (unsigned i = 0; i < 2; ++i)
         if ((selected & (COMPONENT_QDD0 << i)) && arm.joint[i] &&
-            arm.fault == MOTION_OK && armed) {
+            (arm.fault == MOTION_OK || arm.fault == MOTION_CANCELLED)) {
             /* SPI work can update an encoder or cross a deadline after the
              * QDD tick. Revalidate before any completion or sequence action. */
             motion_result_t fault = qdd_validate_active(arm.joint[i], now);
@@ -532,13 +797,34 @@ static void supervise(uint32_t now) {
                 return;
             }
         }
-    if (arm.ef && arm.ef->enabled && arm.fault == MOTION_OK) {
+    if (arm.ef && arm.ef->enabled && (arm.fault == MOTION_OK || arm.fault == MOTION_CANCELLED)) {
         /* A successful SPI job can cross a deadline after the EF tick.
          * Validate selected Z at the updated time before the FSM can actuate. */
         motion_result_t fault = (selected & COMPONENT_Z)
             ? end_effector_validate_active(arm.ef, now) : arm.ef->result;
         if (fault != MOTION_OK && fault != MOTION_BUSY && fault != MOTION_UNHOMED) {
             fail(fault);
+            return;
+        }
+    }
+    if ((selected & COMPONENT_ROTATION) && arm.rotation && arm.rotation->enabled &&
+        (arm.fault == MOTION_OK || arm.fault == MOTION_CANCELLED)) {
+        motion_result_t fault = rotation_validate_active(arm.rotation, now);
+        if (fault != MOTION_OK) {
+            fail(fault);
+            return;
+        }
+    }
+    if (local_stop_wait) {
+        bool stopped = true;
+        for (unsigned i = 0; i < 2; ++i)
+            if ((stop_mask & (1U << i)) && !qdd_stop_confirmed(arm.joint[i], now))
+                stopped = false;
+        if (stopped)
+            local_stop_wait = false;
+        else if (now - stop_started >= 2000U) {
+            local_stop_wait = false;
+            fail(MOTION_TIMEOUT);
             return;
         }
     }
@@ -562,6 +848,13 @@ static void supervise(uint32_t now) {
     case HP_MOVE_Z:
         r = arm.ef->result;
         break;
+    case HP_HOME_ROTATION:
+    case HP_MOVE_ROTATION:
+        r = arm.rotation->result;
+        break;
+    case HP_GAME_CONTROL:
+        r = local_stop_wait ? MOTION_BUSY : MOTION_OK;
+        break;
     case HP_MOVE_JOINT:
         r = qdd_status(arm.joint[active_axis], now);
         break;
@@ -569,6 +862,7 @@ static void supervise(uint32_t now) {
         r = scara_status(&arm, now);
         break;
     case HP_PICK_PLACE:
+    case HP_PICK_PLACE_ORIENTED:
         r = sequence_tick(&arm.sequence, now);
         break;
     default:
@@ -589,8 +883,10 @@ void app_init(void) {
     board_config_t c;
     board_config_load(&c);
     scara_init(&arm, &c);
+    app_game_init(&game);
+    led_strip_init();
     hp_init(&host, boot_token());
-    for (unsigned i = 0; i < 18; ++i)
+    for (unsigned i = 0; i < 21; ++i)
         app_diagnostics.component_result[i] = MOTION_NOT_CONFIGURED;
     motion_result_t selection =
         select_components(APP_DIAGNOSTIC ? APP_DIAGNOSTIC_MASK : c.production_mask);
@@ -617,6 +913,8 @@ void app_tick(void) {
         if (armed)
             fail(MOTION_TIMEOUT);
     }
+    /* Consume sampled local stop controls before a queued host request. */
+    inputs(now);
     if (ready)
         poll_can();
     now = HAL_GetTick();
@@ -630,6 +928,7 @@ void app_tick(void) {
             fail(MOTION_TIMEOUT);
     }
     supervise(now);
+    update_game(HAL_GetTick());
     passive(now);
     app_diagnostics.selected = selected;
     app_diagnostics.stage = stage;
@@ -640,6 +939,11 @@ void app_tick(void) {
     app_diagnostics.duplicates = host.duplicate_count;
     app_diagnostics.rejected = host.rejected_count;
     app_diagnostics.sequence_stage = arm.sequence.stage;
+    app_diagnostics.game_state = game.state;
+    app_diagnostics.difficulty = game.difficulty;
+    app_diagnostics.rotation_valid = arm.rotation && arm.rotation->position_valid;
+    app_diagnostics.component_result[18] = arm.rotation ? arm.rotation->result : MOTION_NOT_CONFIGURED;
+    app_diagnostics.component_result[20] = led_strip_last_result();
     app_diagnostics.configuration_bits =
         (arm.config.wiring_confirmed ? 1U : 0U) | (arm.config.stop_plan_confirmed ? 2U : 0U) |
         (arm.joint[0] && arm.joint[0]->configured ? 4U : 0U) |
@@ -648,7 +952,9 @@ void app_tick(void) {
         (arm.ef && arm.ef->magnet_configured ? 32U : 0U) |
         (arm.encoder[0].calibration.valid ? 64U : 0U) |
         (arm.encoder[1].calibration.valid ? 128U : 0U) |
-        (arm.config.sequence.confirmed ? 256U : 0U) | (host.boot_token ? 512U : 0U);
+        (arm.config.sequence.confirmed ? 256U : 0U) | (host.boot_token ? 512U : 0U) |
+        (arm.rotation && arm.rotation->configured ? 1024U : 0U) |
+        (arm.config.rocker_confirmed ? 2048U : 0U);
     for (unsigned i = 0; i < 2; ++i) {
         app_diagnostics.feedback_age[i] = qdd_feedback_age(arm.joint[i], now);
         app_diagnostics.encoder_raw[i] = arm.encoder[i].raw;

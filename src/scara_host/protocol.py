@@ -1,6 +1,7 @@
 """SC v2 wire format, shared with Core/Inc/host_protocol.h.
 
-Every command is 64 bytes. Angles are output radians, Z is absolute mm.
+Every command is 64 bytes. Joint angles are output radians, Z is absolute mm;
+rotation-axis commands use degrees. Replies retain six telemetry floats.
 Retries must reuse identical bytes. A timeout is an unknown physical outcome.
 """
 from __future__ import annotations
@@ -35,6 +36,24 @@ class Opcode(IntEnum):
     DIAG_STAGE = 15
     PROBE = 16
     PREPARE_Z = 17
+    PREPARE_ROTATION = 18
+    HOME_ROTATION = 19
+    MOVE_ROTATION = 20
+    APP_STATUS = 21
+    GAME_CONTROL = 22
+    PICK_PLACE_ORIENTED = 23
+    MOVE_LABELS = 24
+
+
+class GameAction(IntEnum):
+    SELECT_DIFFICULTY = 1
+    CONFIRM = 2
+    START = 3
+    PAUSE = 4
+    RESUME = 5
+    END = 6
+    RESET = 7
+    RECOVER = 8
 
 
 class Phase(IntEnum):
@@ -54,6 +73,7 @@ class Result(IntEnum):
     DEVICE_FAULT = 7
     TIMEOUT = 8
     UNSUPPORTED = 9
+    CANCELLED = 10
 
 
 FORMATS = {
@@ -63,13 +83,38 @@ FORMATS = {
     Opcode.MOVE_Z: "f", Opcode.MOVE_XY: "ff", Opcode.PICK_PLACE: "ffffff",
     Opcode.MAGNET: "I", Opcode.DIAG_SELECT: "I", Opcode.DIAG_STAGE: "I",
     Opcode.PROBE: "", Opcode.PREPARE_Z: "",
+    Opcode.PREPARE_ROTATION: "", Opcode.HOME_ROTATION: "", Opcode.MOVE_ROTATION: "f",
+    Opcode.APP_STATUS: "", Opcode.GAME_CONTROL: "I",
+    Opcode.PICK_PLACE_ORIENTED: "ffffffff", Opcode.MOVE_LABELS: "I",
 }
+
+READ_ONLY = (Opcode.STATUS, Opcode.APP_STATUS)
 
 
 def uint32(value: int, name: str) -> int:
     if isinstance(value, bool) or not isinstance(value, int) or not 0 <= value <= 0xffffffff:
         raise ValueError(f"{name} must be an unsigned 32-bit integer")
     return value
+
+
+def pack_game_control(action: GameAction | int, argument: int = 0) -> int:
+    uint32(action, "game action")
+    action = GameAction(action)
+    uint32(argument, "game argument")
+    if action == GameAction.SELECT_DIFFICULTY:
+        if not 1 <= argument <= 3:
+            raise ValueError("difficulty must be 1..3")
+    elif argument:
+        raise ValueError("this game action has no argument")
+    return int(action) | (argument << 8)
+
+
+def pack_move_labels(source: int, destination: int) -> int:
+    uint32(source, "source square")
+    uint32(destination, "destination square")
+    if source > 63 or destination > 63:
+        raise ValueError("square indexes must be 0..63")
+    return source | (destination << 6)
 
 
 @dataclass(frozen=True)
@@ -86,14 +131,14 @@ class Command:
         uint32(self.session, "session")
         uint32(self.command_id, "command ID")
         uint32(self.boot_token, "boot token")
-        if (op == Opcode.STATUS) != (self.command_id == 0):
-            raise ValueError("STATUS requires ID 0; other commands require a nonzero ID")
+        if (op in READ_ONLY) != (self.command_id == 0):
+            raise ValueError("STATUS/APP_STATUS require ID 0; other commands require a nonzero ID")
         if self.command_id == 0xffffffff and op not in (Opcode.STOP, Opcode.DISARM):
             raise ValueError("ID 0xffffffff is reserved for a final STOP/DISARM; then open a new session")
-        if op != Opcode.STATUS and not self.session:
+        if op not in READ_ONLY and not self.session:
             raise ValueError("a nonzero session is required")
-        if (op == Opcode.STATUS) != (self.boot_token == 0):
-            raise ValueError("STATUS requires boot token 0; every action requires the current nonzero boot token")
+        if (op in READ_ONLY) != (self.boot_token == 0):
+            raise ValueError("STATUS/APP_STATUS require boot token 0; every action requires the current nonzero boot token")
         fmt = FORMATS[op]
         expected = fmt.count("f")
         try:
@@ -114,6 +159,12 @@ class Command:
             raise ValueError("axis or magnet state must be 0 or 1")
         if op == Opcode.DIAG_STAGE and self.arg > 3:
             raise ValueError("diagnostic stage must be 0..3")
+        if op == Opcode.GAME_CONTROL:
+            if self.arg > 0xffff:
+                raise ValueError("game control reserved bits must be zero")
+            pack_game_control(self.arg & 0xff, (self.arg >> 8) & 0xff)
+        if op == Opcode.MOVE_LABELS and self.arg > 0xfff:
+            raise ValueError("move label reserved bits must be zero")
         if op == Opcode.OPEN_SESSION and (self.command_id != 1 or self.arg != self.boot_token):
             raise ValueError("OPEN_SESSION requires ID 1 and argument equal to the current boot token")
         try:
@@ -157,7 +208,7 @@ class Reply:
         if ((phase == Phase.ACCEPTED and (result != Result.OK or not cmd_id or active != cmd_id or not boot or not session)) or
                 (phase == Phase.REJECTED and result == Result.OK) or
                 (phase == Phase.COMPLETE and result == Result.BUSY) or
-                ((op & 0x7f) == Opcode.STATUS and phase == Phase.ACCEPTED)):
+                ((op & 0x7f) in READ_ONLY and phase == Phase.ACCEPTED)):
             raise ValueError("inconsistent reply phase/result/identity")
         values = struct.unpack_from("<6f", data, 32)
         if any(math.isinf(v) for v in values):
