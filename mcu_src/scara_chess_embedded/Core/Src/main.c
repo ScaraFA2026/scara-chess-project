@@ -679,15 +679,21 @@ static void MX_GPIO_Init(void)
   HAL_GPIO_WritePin(STEP_EF_EN_GPIO_Port, STEP_EF_EN_Pin, GPIO_PIN_SET);
 
   /*Configure GPIO pin Output Level */
-  HAL_GPIO_WritePin(GPIOB, STEP_EF_DIR_Pin|ELECTRO_MAGNET_TOGGLE_Pin, GPIO_PIN_RESET);
+  HAL_GPIO_WritePin(GPIOB, STEP_EF_DIR_Pin|STEP_EF_EN_Pin|ELECTRO_MAGNET_TOGGLE_Pin, GPIO_PIN_RESET);
 
   /*Configure GPIO pin Output Level */
   HAL_GPIO_WritePin(GPIOC, CS_J0_ENCODER_Pin|CS_J1_ENCODER_Pin|CS_J2_SETUP_Pin|CS_SCREEN1_Pin
                           |OLED_RST_Pin, GPIO_PIN_RESET);
 
+<<<<<<< HEAD
   /*Configure GPIO pin : DIR_J2_Pin */
   GPIO_InitStruct.Pin = DIR_J2_Pin;
   GPIO_InitStruct.Mode = GPIO_MODE_OUTPUT_PP;
+=======
+  /*Configure GPIO pins : DIR_J2_Pin J2_HALL_Pin J1_HALL_Pin EF_HALL_Pin */
+  GPIO_InitStruct.Pin = DIR_J2_Pin|J2_HALL_Pin|J1_HALL_Pin|EF_HALL_Pin;
+  GPIO_InitStruct.Mode = GPIO_MODE_INPUT;
+>>>>>>> 4e1b979 (Updated Pinout to main branch)
   GPIO_InitStruct.Pull = GPIO_NOPULL;
   GPIO_InitStruct.Speed = GPIO_SPEED_FREQ_LOW;
   HAL_GPIO_Init(GPIOC, &GPIO_InitStruct);
@@ -707,8 +713,13 @@ static void MX_GPIO_Init(void)
   GPIO_InitStruct.Pull = GPIO_PULLUP;
   HAL_GPIO_Init(GPIOB, &GPIO_InitStruct);
 
+<<<<<<< HEAD
   /*Configure GPIO pins : STEP_EF_DIR_Pin ELECTRO_MAGNET_TOGGLE_Pin */
   GPIO_InitStruct.Pin = STEP_EF_DIR_Pin|ELECTRO_MAGNET_TOGGLE_Pin|STEP_EF_EN_Pin;
+=======
+  /*Configure GPIO pins : STEP_EF_DIR_Pin STEP_EF_EN_Pin ELECTRO_MAGNET_TOGGLE_Pin */
+  GPIO_InitStruct.Pin = STEP_EF_DIR_Pin|STEP_EF_EN_Pin|ELECTRO_MAGNET_TOGGLE_Pin;
+>>>>>>> 4e1b979 (Updated Pinout to main branch)
   GPIO_InitStruct.Mode = GPIO_MODE_OUTPUT_PP;
   GPIO_InitStruct.Pull = GPIO_NOPULL;
   GPIO_InitStruct.Speed = GPIO_SPEED_FREQ_LOW;

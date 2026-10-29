@@ -90,12 +90,16 @@ void Error_Handler(void);
 #define STEP_EF_EN_GPIO_Port GPIOB
 #define STEP_EF_Pin GPIO_PIN_7
 #define STEP_EF_GPIO_Port GPIOA
+#define EF_HALL_Pin GPIO_PIN_5
+#define EF_HALL_GPIO_Port GPIOC
 #define BUTTON1_Pin GPIO_PIN_0
 #define BUTTON1_GPIO_Port GPIOB
 #define BUTTON2_Pin GPIO_PIN_1
 #define BUTTON2_GPIO_Port GPIOB
 #define STEP_EF_DIR_Pin GPIO_PIN_2
 #define STEP_EF_DIR_GPIO_Port GPIOB
+#define STEP_EF_EN_Pin GPIO_PIN_10
+#define STEP_EF_EN_GPIO_Port GPIOB
 #define ROCKER_SWITCH_Pin GPIO_PIN_11
 #define ROCKER_SWITCH_GPIO_Port GPIOB
 #define ELECTRO_MAGNET_TOGGLE_Pin GPIO_PIN_12
