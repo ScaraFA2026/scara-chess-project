@@ -35,7 +35,9 @@ def main():
     parser.add_argument('--config', choices=['Debug', 'Release'], default='Debug')
     parser.add_argument('--board', default='nucleo-g474re',
                         help='nucleo-g474re (default) or pcb-g474rb; selects clock, BSP and linker')
-    parser.add_argument('--mode', choices=['production', 'diagnostic'])
+    parser.add_argument('--mode', choices=['production', 'diagnostic', 'arm-test'])
+    parser.add_argument('--host-transport', choices=['can', 'uart'],
+                        help='arm-test defaults to uart; other modes use CAN-FD')
     parser.add_argument('--diagnostic-mask', type=lambda s: int(s, 0), default=0)
     parser.add_argument('--hardware-config', type=pathlib.Path)
     args = parser.parse_args()
@@ -57,6 +59,9 @@ def main():
         parser.error(message)
     if args.board not in BOARD_PROFILES:
         invalid('--board must be nucleo-g474re or pcb-g474rb')
+    if args.host_transport == 'uart' and args.mode != 'arm-test':
+        invalid('UART host transport requires --mode arm-test')
+    transport = args.host_transport or ('uart' if args.mode == 'arm-test' else 'can')
     profile = BOARD_PROFILES[args.board]
     linker = project / profile['linker']
     if not 0 <= args.diagnostic_mask <= 0x1fffff:
@@ -82,6 +87,8 @@ def main():
         common += ['-DUSE_NUCLEO_64']
     if args.mode:
         common += ['-DAPP_DIAGNOSTIC=' + str(int(args.mode == 'diagnostic'))]
+    common += ['-DAPP_ARM_TEST=' + str(int(args.mode == 'arm-test')),
+               '-DAPP_HOST_UART=' + str(int(transport == 'uart'))]
     common += ['-DAPP_DIAGNOSTIC_MASK=' + str(args.diagnostic_mask)]
     if args.hardware_config:
         # Header defines board_config_override; kept outside repository for bench values.
@@ -164,6 +171,7 @@ def main():
         for name in ('scara.elf', 'scara.hex', 'scara.bin'):
             (out / name).unlink(missing_ok=True)
     manifest = {'config': args.config, 'mode': args.mode or 'branch default',
+                'host_transport': transport,
                 'completed_utc': datetime.datetime.now(datetime.timezone.utc).isoformat(),
                 'target': profile['target'], 'board': args.board, 'clock': profile['clock'],
                 'flash_limit_bytes': profile['flash_bytes'], 'flash_used_bytes': flash_used,

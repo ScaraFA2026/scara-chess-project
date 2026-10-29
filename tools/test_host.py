@@ -51,6 +51,13 @@ def main() -> int:
         run("Build protocol test", cc + ["-std=c11", *warning, "-I", inc,
              "tests/host_protocol_test.c", source, "-o", str(protocol)])
         run("Run protocol test", [str(protocol)])
+        for arm_test, uart in ((1, 1), (1, 0), (0, 0)):
+            serial = out / (f"host_uart_{arm_test}_{uart}_test" + suffix)
+            run(f"Build UART ARM_TEST={arm_test} HOST_UART={uart}", cc + ["-std=c11", *warning,
+                "-I", "tests/uart_stubs", "-I", inc, f"-DAPP_ARM_TEST={arm_test}",
+                f"-DAPP_HOST_UART={uart}", "tests/test_host_uart.c",
+                "mcu_src/scara_chess_embedded/Core/Src/host_uart.c", "-o", str(serial)])
+            run(f"Run UART ARM_TEST={arm_test} HOST_UART={uart}", [str(serial)])
         for diag in (0, 1):
             runtime = out / (f"host_runtime_{diag}_test" + suffix)
             run(f"Build runtime APP_DIAGNOSTIC={diag}", cc + ["-std=c11", *warning,
@@ -71,6 +78,8 @@ def main() -> int:
             "-s", "tests", "-p", "host_tool_test.py", "-v"])
         run("Run Python session and recipe tests", [sys.executable, "-m", "unittest", "discover",
             "-s", "tests", "-p", "host_session_test.py", "-v"])
+        run("Run Python serial and ARM-test console tests", [sys.executable, "-m", "unittest", "discover",
+            "-s", "tests", "-p", "host_arm_test_test.py", "-v"])
     except (OSError, RuntimeError) as exc:
         print(str(exc), file=sys.stderr)
         return 1

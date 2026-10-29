@@ -44,6 +44,7 @@
 #define ROT_A_GPIO_Pin ROT_A_Pin
 #define ROT_B_GPIO_Pin ROT_B_Pin
 extern TIM_HandleTypeDef htim4;
+UART_HandleTypeDef *board_uart_handle(void);
 void board_status_led_off(void);
 void board_status_led_toggle(void);
 #endif

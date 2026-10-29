@@ -60,6 +60,7 @@ void FDCAN1_IT0_IRQHandler(void);
 void FDCAN1_IT1_IRQHandler(void);
 void TIM3_IRQHandler(void);
 /* USER CODE BEGIN EFP */
+void LPUART1_IRQHandler(void);
 
 /* USER CODE END EFP */
 

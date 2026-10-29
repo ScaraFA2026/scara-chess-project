@@ -35,6 +35,10 @@ class SessionFailure(UnknownOutcome):
                                and stop_reply.result == Result.OK)
 
 
+class SessionCancelled(SessionFailure):
+    """An explicit caller cancellation requested the bounded STOP path."""
+
+
 @dataclass
 class _Pending:
     command: Command
@@ -47,6 +51,10 @@ class _ExchangeFailure(Exception):
     def __init__(self, message: str, reply: Reply | None = None):
         super().__init__(message)
         self.reply = reply
+
+
+class _ExchangeCancelled(_ExchangeFailure):
+    pass
 
 
 def _duration(value: float, name: str) -> float:
@@ -62,12 +70,14 @@ def _duration(value: float, name: str) -> float:
 class Session:
     def __init__(self, bus, *, clock: Callable[[], float] = time.monotonic,
                  retry_interval: float = 0.2, stop_timeout: float = 3.0,
-                 on_reply: Callable[[Reply], None] | None = None):
+                 on_reply: Callable[[Reply], None] | None = None,
+                 cancel_requested: Callable[[], bool] | None = None):
         self.bus = bus
         self.clock = clock
         self.retry_interval = _duration(retry_interval, "retry interval")
         self.stop_timeout = _duration(stop_timeout, "stop timeout")
         self.on_reply = on_reply
+        self.cancel_requested = cancel_requested
         self.boot_token: int | None = None
         self.session = 0
         self.next_id = 1
@@ -114,6 +124,15 @@ class Session:
         deadline = started + timeout
         while True:
             now = self.clock()
+            # Best-effort STOP uses report=False and must finish even while the
+            # caller's cancellation flag remains set. Only this thread owns I/O.
+            if report and self.cancel_requested is not None:
+                try:
+                    cancelled = self.cancel_requested()
+                except Exception as exc:
+                    raise _ExchangeFailure(f"cancellation polling failed: {exc}") from exc
+                if cancelled:
+                    raise _ExchangeCancelled("caller requested STOP")
             if now >= deadline:
                 raise _ExchangeFailure(f"no terminal result before deadline for {command.opcode.name} ID {command.command_id}")
             if enforce_lease:
@@ -129,7 +148,7 @@ class Session:
                 try:
                     self.bus.send(pending.payload)
                 except OSError as exc:
-                    raise _ExchangeFailure(f"CAN send failed; outcome unknown: {exc}") from exc
+                    raise _ExchangeFailure(f"transport send failed; outcome unknown: {exc}") from exc
                 pending.next_send = now + self.retry_interval
                 now = self.clock()
                 if now >= deadline:
@@ -137,6 +156,8 @@ class Session:
                 if enforce_lease:
                     self._authority(now)
             wake = [deadline]
+            if report and self.cancel_requested is not None:
+                wake.append(now + 0.05)
             if terminal is None:
                 wake.append(primary.next_send)
             if renewal is not None:
@@ -148,7 +169,7 @@ class Session:
             try:
                 data = self.bus.receive(max(0.0, min(wake) - self.clock()))
             except OSError as exc:
-                raise _ExchangeFailure(f"CAN receive failed; outcome unknown: {exc}") from exc
+                raise _ExchangeFailure(f"transport receive failed; outcome unknown: {exc}") from exc
             now = self.clock()
             if now >= deadline:
                 raise _ExchangeFailure("host deadline elapsed awaiting a reply; outcome unknown")
@@ -213,7 +234,8 @@ class Session:
     def _failed(self, error: _ExchangeFailure) -> SessionFailure:
         self.failed = True
         stop_reply = self._best_effort_stop()
-        return SessionFailure(str(error), reply=error.reply, stop_reply=stop_reply)
+        failure = SessionCancelled if isinstance(error, _ExchangeCancelled) else SessionFailure
+        return failure(str(error), reply=error.reply, stop_reply=stop_reply)
 
     def open(self, session_number: int | None = None, *, timeout: float = 5.0) -> Reply:
         """Observe boot/status and open a strictly newer idle, disarmed session.
@@ -277,7 +299,7 @@ class Session:
     def status(self, *, application: bool = False, timeout: float = 5.0) -> Reply:
         """Poll without consuming an action ID; service renewal during this call."""
         try:
-            return self._exchange(Command(Opcode.APP_STATUS if application else Opcode.STATUS, 0, 0),
+            return self._exchange(Command(Opcode.APP_STATUS if application else Opcode.STATUS, self.session, 0),
                                   timeout=timeout, expected_boot=self.boot_token)
         except _ExchangeFailure as exc:
             raise self._failed(exc) from exc

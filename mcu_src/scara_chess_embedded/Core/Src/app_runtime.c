@@ -4,6 +4,9 @@
 #include "ui_inputs.h"
 #include "led_strip.h"
 #include "host_protocol.h"
+#if APP_HOST_UART
+#include "host_uart.h"
+#endif
 #include "main.h"
 #include "oled.h"
 #include "scara.h"
@@ -23,6 +26,10 @@ static volatile uint16_t input_selection;
 static uint8_t source_square, destination_square;
 static bool labels_valid, local_stop_wait;
 static bool armed, ready, bus_healthy;
+/* A physical request authorizes only this connected ARM-test session. It is
+ * separate from ARM's expiring lease and never represents homing/calibration. */
+static bool arm_test_requested, arm_test_host_seen;
+static uint32_t arm_test_session, arm_test_last_host;
 static uint32_t lease_started, lease_ms, stage, selected, active_axis;
 static hp_opcode_t active_op;
 static uint32_t stop_mask, stop_started;
@@ -36,6 +43,21 @@ static void update_game(uint32_t now);
 static void game_actions(uint32_t actions);
 static motion_result_t game_event(app_game_event_t event, int32_t arg);
 static bool rocker_inhibits(void);
+static void revoke_arm_test(void) {
+    arm_test_requested = false;
+    arm_test_session = 0;
+}
+static bool arm_test_link_recent(uint32_t now) {
+    return host.session && arm_test_host_seen && now - arm_test_last_host < 1000U;
+}
+static void expire_arm_test(uint32_t now) {
+    if (APP_ARM_TEST && arm_test_requested &&
+        (arm_test_session != host.session || (!armed && !arm_test_link_recent(now))))
+        revoke_arm_test();
+}
+static bool arm_test_authorized(void) {
+    return !APP_ARM_TEST || (arm_test_requested && arm_test_session == host.session);
+}
 static uint32_t elapsed_us(uint32_t cycles) { return cycles / (SystemCoreClock / 1000000U); }
 static void telemetry(hp_reply_t *r) {
     uint32_t now = HAL_GetTick();
@@ -83,6 +105,7 @@ static void finish(motion_result_t result) {
     active_op = 0;
 }
 static void fail(motion_result_t reason) {
+    revoke_arm_test();
     armed = false;
     if (arm.fault == MOTION_OK || arm.fault == MOTION_CANCELLED)
         scara_stop(&arm, reason);
@@ -207,6 +230,7 @@ static bool rocker_inhibits(void) {
             (arm.config.rocker_run_level == GPIO_PIN_SET ? 1U : 0U));
 }
 static void cancel_for_game(void) {
+    revoke_arm_test();
     armed = false;
     if (host.active_id && (active_op == HP_STOP || active_op == HP_DISARM ||
                           (active_op == HP_GAME_CONTROL && local_stop_wait)))
@@ -244,6 +268,9 @@ static motion_result_t game_event(app_game_event_t event, int32_t arg) {
     return result;
 }
 static void update_game(uint32_t now) {
+    expire_arm_test(now);
+    if (arm.fault != MOTION_OK)
+        revoke_arm_test();
     const uint32_t required = COMPONENT_ARM | COMPONENT_ROTATION | COMPONENT_HALL_EF;
     bool configured = (selected & required) == required && arm.config.wiring_confirmed &&
         arm.config.stop_plan_confirmed && arm.config.sequence.confirmed &&
@@ -274,7 +301,8 @@ static void application_status(hp_reply_t *r) {
     r->value[2] = (float)((game.environment.configured ? 1U : 0U) |
         (game.environment.drivers_ready ? 2U : 0U) | (game.environment.referenced ? 4U : 0U) |
         (game.environment.host_connected ? 8U : 0U) | (game.environment.armed ? 16U : 0U) |
-        (local_stop_wait ? 32U : 0U) | (rocker_inhibits() ? 64U : 0U));
+        (local_stop_wait ? 32U : 0U) | (rocker_inhibits() ? 64U : 0U) |
+        (APP_ARM_TEST ? 128U : 0U) | (APP_ARM_TEST && arm_test_requested ? 256U : 0U));
     r->value[3] = arm.rotation && arm.rotation->position_valid ? arm.rotation->absolute_angle : NAN;
     r->value[4] = labels_valid ? (float)source_square : NAN;
     r->value[5] = labels_valid ? (float)destination_square : NAN;
@@ -331,6 +359,13 @@ static motion_result_t dispatch_action(void *user, const hp_command_t *c, hp_rep
                                        bool *pending) {
     (void)user;
     uint32_t now = HAL_GetTick();
+    /* Expire before observing fresh traffic: reconnecting cannot resurrect an
+     * abandoned button press. Read-only discovery is not owner activity. */
+    expire_arm_test(now);
+    if (APP_ARM_TEST && host.session && c->session == host.session) {
+        arm_test_host_seen = true;
+        arm_test_last_host = now;
+    }
     telemetry(r);
     *pending = false;
     if (c->opcode == HP_STATUS)
@@ -339,8 +374,14 @@ static motion_result_t dispatch_action(void *user, const hp_command_t *c, hp_rep
         application_status(r);
         return MOTION_OK;
     }
-    if (c->opcode == HP_OPEN_SESSION)
-        return armed || host.active_id ? MOTION_BUSY : MOTION_OK;
+    if (c->opcode == HP_OPEN_SESSION) {
+        if (armed || host.active_id)
+            return MOTION_BUSY;
+        revoke_arm_test();
+        arm_test_host_seen = true;
+        arm_test_last_host = now;
+        return MOTION_OK;
+    }
     if (c->opcode == HP_DIAG_SELECT) {
         if (!APP_DIAGNOSTIC)
             return MOTION_UNSUPPORTED;
@@ -370,6 +411,7 @@ static motion_result_t dispatch_action(void *user, const hp_command_t *c, hp_rep
         return MOTION_OK;
     }
     if (c->opcode == HP_STOP || c->opcode == HP_DISARM) {
+        revoke_arm_test();
         bool stopping = local_stop_wait ||
             (host.active_id && (active_op == HP_STOP || active_op == HP_DISARM));
         if (!stopping)
@@ -391,6 +433,8 @@ static motion_result_t dispatch_action(void *user, const hp_command_t *c, hp_rep
         return MOTION_OK;
     }
     if (c->opcode == HP_PREPARE_Z || c->opcode == HP_PREPARE_ROTATION) {
+        if (!arm_test_authorized())
+            return MOTION_UNHOMED;
         if (armed || host.active_id || (arm.ef && (arm.ef->enabled || arm.ef->magnet_on)) ||
             (arm.rotation && arm.rotation->enabled) || local_stop_wait ||
             (arm.joint[0] &&
@@ -419,6 +463,8 @@ static motion_result_t dispatch_action(void *user, const hp_command_t *c, hp_rep
         return recovered;
     }
     if (c->opcode == HP_REFERENCE) {
+        if (!arm_test_authorized())
+            return MOTION_UNHOMED;
         if (armed || host.active_id)
             return MOTION_BUSY;
         return scara_reference(&arm, c->arg, now);
@@ -430,6 +476,11 @@ static motion_result_t dispatch_action(void *user, const hp_command_t *c, hp_rep
         return MOTION_OK;
     }
     if (c->opcode == HP_GAME_CONTROL) {
+        unsigned requested = c->arg & 255U;
+        if ((requested == HP_GAME_START || requested == HP_GAME_RESUME) && !arm_test_authorized())
+            return MOTION_UNHOMED;
+        if (requested == HP_GAME_RESET || requested == HP_GAME_RECOVER)
+            revoke_arm_test();
         /* Exact retries are handled by protocol history. A new PAUSE identity
          * cannot take ownership of an outstanding stop acknowledgement. */
         if (local_stop_wait || (host.active_id && (active_op == HP_STOP || active_op == HP_DISARM ||
@@ -469,6 +520,8 @@ static motion_result_t dispatch_action(void *user, const hp_command_t *c, hp_rep
     }
     if (c->opcode == HP_ARM && host.active_id && !armed)
         return MOTION_BUSY; /* Preserve an outstanding STOP acknowledgement. */
+    if (!arm_test_authorized())
+        return MOTION_UNHOMED;
     /* FIFO0 feedback is drained before FIFO1 host commands. Enforce already
      * observed faults and active-motion checks before any output or lease
      * renewal, using the same predicates as the later joint tick. Unselected
@@ -660,12 +713,16 @@ static void poll_can(void) {
             if (h.Identifier != HP_REQUEST_CAN_ID || h.IdType != FDCAN_STANDARD_ID ||
                 h.RxFrameType != FDCAN_DATA_FRAME || h.FDFormat != FDCAN_FD_CAN)
                 continue;
+            /* Compile-time single host ingress: the other transport cannot
+             * take a session, replay a command or redirect asynchronous replies. */
+            if (APP_HOST_UART)
+                continue;
             hp_reply_t r;
             if (hp_receive(&host, data, len, dispatch, NULL, &r))
                 queue_reply(&r);
         }
     }
-    if (tx_count && HAL_FDCAN_GetTxFifoFreeLevel(&hfdcan1)) {
+    if (!APP_HOST_UART && tx_count && HAL_FDCAN_GetTxFifoFreeLevel(&hfdcan1)) {
         FDCAN_TxHeaderTypeDef h = {0};
         h.Identifier = HP_REPLY_CAN_ID;
         h.IdType = FDCAN_STANDARD_ID;
@@ -682,6 +739,38 @@ static void poll_can(void) {
     }
     check_bus_health();
 }
+#if APP_HOST_UART
+static bool uart_health(void) {
+    uint32_t errors = host_uart_take_errors();
+    bool healthy = host_uart_healthy();
+    if (errors || !healthy) {
+        revoke_arm_test();
+        if (armed)
+            fail(MOTION_COMM);
+        return false;
+    }
+    return true;
+}
+static void poll_host_uart(void) {
+    uint8_t data[HP_FRAME_SIZE];
+    if (uart_health() && host_uart_receive(data) && uart_health()) {
+        hp_reply_t r;
+        if (hp_receive(&host, data, sizeof(data), dispatch, NULL, &r))
+            queue_reply(&r);
+    }
+    if (tx_count) {
+        HAL_StatusTypeDef result = host_uart_try_send(tx_queue[tx_head]);
+        if (result == HAL_OK) {
+            tx_head = (tx_head + 1U) % 8U;
+            --tx_count;
+        } else if (result != HAL_BUSY) {
+            revoke_arm_test();
+            if (armed)
+                fail(MOTION_COMM);
+        }
+    }
+}
+#endif
 static void inputs(uint32_t now) {
     ui_inputs_snapshot_t snapshot;
     uint32_t irq = __get_PRIMASK();
@@ -698,6 +787,22 @@ static void inputs(uint32_t now) {
     /* GPIO controls cannot substitute for a physical emergency stop. */
     if ((snapshot.pressed & (1U << 4)) || (armed && rocker_inhibits())) {
         (void)game_event(APP_GAME_EVENT_STOP, 0);
+        return;
+    }
+    if (APP_ARM_TEST) {
+        bool playing = game.state == APP_GAME_PLAYING || game.state == APP_GAME_CHILD_BUSY;
+        if (playing && (snapshot.pressed & ((1U << 3) | (1U << 6)))) {
+            (void)game_event(APP_GAME_EVENT_PAUSE, 0);
+        } else if ((snapshot.pressed & (1U << 3)) && !armed && !host.active_id &&
+                   !local_stop_wait && arm.fault == MOTION_OK && bus_healthy &&
+                   arm_test_link_recent(now) && !rocker_inhibits() &&
+                   (game.state == APP_GAME_SETUP || game.state == APP_GAME_DIFFICULTY ||
+                    game.state == APP_GAME_READY)) {
+            arm_test_requested = true;
+            arm_test_session = host.session;
+        }
+        /* The PC owns difficulty/confirm/start in this mode. Ignore rotary
+         * setup navigation so a second button cannot race the setup script. */
         return;
     }
     if (snapshot.rotary_delta)
@@ -729,7 +834,9 @@ static void passive(uint32_t now) {
         static uint32_t last_state = UINT32_MAX, last_command = UINT32_MAX;
         uint32_t state =
             (uint32_t)arm.sequence.stage | ((uint32_t)arm.fault << 8) | (armed ? 0x10000U : 0U) |
-            ((uint32_t)game.state << 17) | ((uint32_t)game.difficulty << 21);
+            ((uint32_t)game.state << 17) | ((uint32_t)game.difficulty << 21) |
+            (arm_test_requested ? 0x1000000U : 0U) |
+            (APP_ARM_TEST && arm_test_link_recent(now) ? 0x2000000U : 0U);
         static uint32_t last_labels = UINT32_MAX;
         uint32_t labels = (labels_valid ? 0x10000U : 0U) | source_square | ((uint32_t)destination_square << 8);
         bool changed = state != last_state || host.active_id != last_command;
@@ -748,10 +855,16 @@ static void passive(uint32_t now) {
                                  (unsigned long)host.active_id, (unsigned)arm.sequence.stage,
                                  (unsigned)arm.fault);
                     else
-                        snprintf(text, sizeof(text), "SCARA %s", app_game_state_name(game.state));
+                        snprintf(text, sizeof(text), "%s %s", APP_ARM_TEST ? "ARM TEST" : "SCARA",
+                                 app_game_state_name(game.state));
                     (void)oled_clear(&displays, (OledId)i);
                     (void)oled_text(&displays, (OledId)i, 0, 0, text);
-                    if (i == 0 && !APP_DIAGNOSTIC)
+                    if (i == 0 && APP_ARM_TEST)
+                        snprintf(text, sizeof(text), "%s", armed ? "PC control active" :
+                            arm_test_requested ? "PC running setup" :
+                            game.state == APP_GAME_PAUSED || game.state == APP_GAME_FAULT ? "Stopped - inspect arm" :
+                            arm_test_link_recent(now) ? "Press BUTTON1 (PB0)" : "Connect PC console");
+                    else if (i == 0 && !APP_DIAGNOSTIC)
                         snprintf(text, sizeof(text), "Difficulty %u  %s", game.difficulty,
                                  app_game_setup_ready(&game) ? "Setup ready" : "Setup required");
                     else if (i == 1 && labels_valid && !APP_DIAGNOSTIC)
@@ -782,6 +895,12 @@ static void passive(uint32_t now) {
     }
 }
 static void supervise(uint32_t now) {
+#if APP_HOST_UART
+    /* UART loss can interrupt the preceding SPI work. Consume it before the
+     * sequence is allowed to advance and issue the next stage's outputs. */
+    if (!uart_health())
+        return;
+#endif
     if (armed && now - lease_started >= lease_ms) {
         fail(MOTION_TIMEOUT);
         return;
@@ -886,11 +1005,17 @@ void app_init(void) {
     app_game_init(&game);
     led_strip_init();
     hp_init(&host, boot_token());
+    revoke_arm_test();
+    arm_test_host_seen = false;
     for (unsigned i = 0; i < 21; ++i)
         app_diagnostics.component_result[i] = MOTION_NOT_CONFIGURED;
     motion_result_t selection =
         select_components(APP_DIAGNOSTIC ? APP_DIAGNOSTIC_MASK : c.production_mask);
     ready = can_start();
+#if APP_HOST_UART
+    if (!host_uart_init(board_uart_handle()))
+        arm.fault = MOTION_COMM;
+#endif
     if (!ready)
         arm.fault = MOTION_COMM;
     else if (selection != MOTION_OK)
@@ -917,6 +1042,9 @@ void app_tick(void) {
     inputs(now);
     if (ready)
         poll_can();
+#if APP_HOST_UART
+    poll_host_uart();
+#endif
     now = HAL_GetTick();
     scara_tick(&arm, now);
     now = HAL_GetTick();

@@ -46,6 +46,9 @@ class BuildFailureTests(unittest.TestCase):
     def test_unknown_board_invalidates_previous_success(self):
         self.failed_attempt(lambda out: ['--board', 'pcb-g474re'])
 
+    def test_uart_requires_explicit_arm_test_mode(self):
+        self.failed_attempt(lambda out: ['--mode', 'production', '--host-transport', 'uart'])
+
     def test_rb_flash_boundary_is_enforced(self):
         rb = BUILD.BOARD_PROFILES['pcb-g474rb']
         BUILD.check_flash_size(128 * 1024, rb)

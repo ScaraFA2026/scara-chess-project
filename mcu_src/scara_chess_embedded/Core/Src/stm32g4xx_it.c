@@ -21,6 +21,7 @@
 #include "main.h"
 #include "stm32g4xx_it.h"
 #include "app_runtime.h"
+#include "app_build.h"
 #include "rotation_axis.h"
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
@@ -256,5 +257,11 @@ void TIM3_IRQHandler(void)
 }
 
 /* USER CODE BEGIN 1 */
+#if APP_ARM_TEST && APP_HOST_UART
+void LPUART1_IRQHandler(void)
+{
+  HAL_UART_IRQHandler(board_uart_handle());
+}
+#endif
 
 /* USER CODE END 1 */
