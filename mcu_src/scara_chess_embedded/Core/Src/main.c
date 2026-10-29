@@ -268,7 +268,7 @@ int main(void)
 	  HAL_GPIO_WritePin(GPIOA, CS_SCREEN2_Pin | CS_SCREEN3_Pin, GPIO_PIN_SET);
 
 	  /* Keep the TMC2240 output stage disabled (EN is active low) until configured */
-	  HAL_GPIO_WritePin(STEP_EN_GPIO_Port, STEP_EN_Pin, GPIO_PIN_SET);
+	  HAL_GPIO_WritePin(STEP_J2_EN_GPIO_Port, STEP_J2_EN_Pin, GPIO_PIN_SET);
 
 
 	if (moteus_can_init(&hfdcan1) != HAL_OK)

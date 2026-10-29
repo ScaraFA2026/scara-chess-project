@@ -95,6 +95,7 @@ typedef struct __EndEffector{
 
 //==========================================	INTERFACE BEGIN	=================================//
 
+void end_effector_configure_tmc_regs(EndEffector_t* ef);
 
 EndEffector_t* end_effector_init(SPI_HandleTypeDef* spi_bus,TIM_HandleTypeDef* tim_ch,uint32_t step_ch);
 
