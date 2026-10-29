@@ -29,7 +29,7 @@ bool tmc2240_test_spi(SPI_HandleTypeDef spi_bus){
 }
 
 
-bool check_spin_err(uint32_t num_steps){
+bool check_spin_err(EndEffector_t *ef, uint32_t num_steps){
 	if (ef == NULL){
 		printf("Invalid end-effector type\r\n");
 		return false;
@@ -52,7 +52,7 @@ bool check_spin_err(uint32_t num_steps){
 
 static enum Res_t spin_motor(EndEffector_t *ef,uint32_t num_steps, GPIO_PinState dir){
 
-	check_spin_err(num_steps);
+	check_spin_err(ef,num_steps);
 
     TIM_HandleTypeDef *htim = ef->htim;
     TIM_TypeDef *tim = htim->Instance;
@@ -172,8 +172,8 @@ EndEffector_t* end_effector_init(SPI_HandleTypeDef* spi_bus,TIM_HandleTypeDef* t
 	ef->dir_gpio_x = DIR_J2_GPIO_Port;
 	ef->dir_pin = DIR_J2_Pin;
 
-	ef->step_en_gpio_x = STEP_EN_GPIO_Port;
-	ef->step_en_pin = STEP_EN_Pin;
+	ef->step_en_gpio_x = STEP_J2_EN_GPIO_Port;
+	ef->step_en_pin = STEP_J2_EN_Pin;
 
 	ef->electromagnet_gpio_x = ELECTRO_MAGNET_TOGGLE_GPIO_Port;
 	ef->electromagnet_pin = ELECTRO_MAGNET_TOGGLE_Pin;
