@@ -1,4 +1,4 @@
-"""Portable clean STM32G474RE build. Requires the GNU Arm Embedded toolchain."""
+"""Clean Nucleo G474RE / SCARA PCB G474RB build with target flash enforcement."""
 import argparse
 import concurrent.futures
 import datetime
@@ -11,12 +11,30 @@ import subprocess
 import sys
 
 
+BOARD_PROFILES = {
+    'nucleo-g474re': {'target': 'STM32G474RE', 'define': 'BOARD_PROFILE_NUCLEO_G474RE',
+                       'flash_bytes': 512 * 1024, 'linker': 'STM32G474RETX_FLASH.ld',
+                       'clock': 'HSI 16 MHz / 4 * 85 / 2 = 170 MHz', 'bsp': True},
+    'pcb-g474rb': {'target': 'STM32G474RB', 'define': 'BOARD_PROFILE_PCB_G474RB',
+                    'flash_bytes': 128 * 1024, 'linker': 'STM32G474RBTX_FLASH.ld',
+                    'clock': 'HSE bypass 8 MHz / 2 * 85 / 2 = 170 MHz', 'bsp': False},
+}
+
+
+def check_flash_size(image_bytes, profile):
+    if image_bytes <= 0 or image_bytes > profile['flash_bytes']:
+        raise ValueError(f"Flash image is {image_bytes} bytes; {profile['target']} "
+                         f"permits 1..{profile['flash_bytes']} bytes")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--source', type=pathlib.Path, default=pathlib.Path(__file__).resolve().parents[1])
     parser.add_argument('--out', type=pathlib.Path, required=True)
     parser.add_argument('--toolchain', type=pathlib.Path)
     parser.add_argument('--config', choices=['Debug', 'Release'], default='Debug')
+    parser.add_argument('--board', default='nucleo-g474re',
+                        help='nucleo-g474re (default) or pcb-g474rb; selects clock, BSP and linker')
     parser.add_argument('--mode', choices=['production', 'diagnostic'])
     parser.add_argument('--diagnostic-mask', type=lambda s: int(s, 0), default=0)
     parser.add_argument('--hardware-config', type=pathlib.Path)
@@ -31,13 +49,17 @@ def main():
     # A failed invocation must never leave the previous build's success marker.
     manifest_path.write_text(json.dumps({'passed': False, 'status': 'incomplete',
                                         'source': str(root)}, indent=2))
-    for name in ['scara.elf', 'scara.hex', 'scara.map']:
+    for name in ['scara.elf', 'scara.hex', 'scara.bin', 'scara.map']:
         (out / name).unlink(missing_ok=True)
     def invalid(message):
         manifest_path.write_text(json.dumps({'passed': False, 'status': 'failed',
                                             'source': str(root), 'error': message}, indent=2))
         parser.error(message)
-    if not 0 <= args.diagnostic_mask <= 0x3ffff:
+    if args.board not in BOARD_PROFILES:
+        invalid('--board must be nucleo-g474re or pcb-g474rb')
+    profile = BOARD_PROFILES[args.board]
+    linker = project / profile['linker']
+    if not 0 <= args.diagnostic_mask <= 0x1fffff:
         invalid('Diagnostic mask must fit the supported component mask')
     if not project.is_dir():
         invalid('STM32 project missing from --source')
@@ -55,7 +77,9 @@ def main():
     common = cpu + ['-std=gnu11', '-ffunction-sections', '-fdata-sections', '-fno-common',
                     '-Wall', '-Wextra', '-Werror=implicit-function-declaration', '--specs=nano.specs']
     common += ['-O0', '-g3', '-DDEBUG'] if args.config == 'Debug' else ['-Os', '-g']
-    common += ['-DUSE_HAL_DRIVER', '-DUSE_NUCLEO_64', '-DSTM32G474xx']
+    common += ['-DUSE_HAL_DRIVER', '-DSTM32G474xx', '-D' + profile['define'] + '=1']
+    if profile['bsp']:
+        common += ['-DUSE_NUCLEO_64']
     if args.mode:
         common += ['-DAPP_DIAGNOSTIC=' + str(int(args.mode == 'diagnostic'))]
     common += ['-DAPP_DIAGNOSTIC_MASK=' + str(args.diagnostic_mask)]
@@ -68,8 +92,11 @@ def main():
                 'Drivers/CMSIS/Include', 'Drivers/CMSIS/Device/ST/STM32G4xx/Include']
     common += ['-I' + str(project / p) for p in includes]
     sources = sorted((project / 'Core/Src').glob('*.c'))
-    for directory in ['Drivers/moteus_stm32', 'Drivers/tmc2240_stm32/Src', 'Drivers/oled/src',
-                      'Drivers/oled/u8g2', 'Drivers/BSP/STM32G4xx_Nucleo']:
+    driver_dirs = ['Drivers/moteus_stm32', 'Drivers/tmc2240_stm32/Src', 'Drivers/oled/src',
+                   'Drivers/oled/u8g2']
+    if profile['bsp']:
+        driver_dirs.append('Drivers/BSP/STM32G4xx_Nucleo')
+    for directory in driver_dirs:
         sources += sorted((project / directory).glob('*.c'))
     # Only the HAL modules enabled by the existing board project.
     hal = ['cortex', 'dma', 'dma_ex', 'exti', 'fdcan', 'flash', 'flash_ex', 'flash_ramfunc',
@@ -96,11 +123,13 @@ def main():
         if r['output']:
             print(r['output'])
     elf = out / 'scara.elf'
+    flash_used = None
+    ram_static = None
     if not failed:
         # Response files handle Windows command length and spaces in checkout paths.
         rsp = out / 'objects.rsp'
         rsp.write_text('\n'.join('"' + p.as_posix() + '"' for p in objects))
-        link = run([gcc] + cpu + ['@' + str(rsp), '-T' + str(project / 'STM32G474RETX_FLASH.ld'),
+        link = run([gcc] + cpu + ['@' + str(rsp), '-T' + str(linker),
                     '--specs=nano.specs', '--specs=nosys.specs', '-Wl,--gc-sections',
                     '-Wl,-Map=' + str(out / 'scara.map'), '-o', str(elf), '-Wl,--start-group', '-lc', '-lm', '-Wl,--end-group'])
         results.append(link)
@@ -108,21 +137,44 @@ def main():
         if link['returncode']:
             failed.append(link)
         else:
-            for cmd in [[size, str(elf)], [objcopy, '-O', 'ihex', str(elf), str(out / 'scara.hex')]]:
+            for cmd in [[size, str(elf)], [objcopy, '-O', 'ihex', str(elf), str(out / 'scara.hex')],
+                        [objcopy, '-O', 'binary', str(elf), str(out / 'scara.bin')]]:
                 r = run(cmd)
                 results.append(r)
                 print(r['output'])
                 if r['returncode']:
                     failed.append(r)
+                elif cmd[0] == size:
+                    # GNU size's text/data/bss row; binary extent below is the
+                    # definitive flash load image including initialized RAM.
+                    row = r['output'].splitlines()[-1].split()
+                    ram_static = int(row[1]) + int(row[2])
+            if not failed:
+                flash_used = (out / 'scara.bin').stat().st_size
+                try:
+                    check_flash_size(flash_used, profile)
+                except ValueError as exc:
+                    result = {'command': ['validate-flash-image'],
+                              'returncode': 1, 'output': str(exc)}
+                    results.append(result)
+                    failed.append(result)
+                    print(str(exc))
+    # A failed compile/link/validation must not leave a flashable partial result.
+    if failed:
+        for name in ('scara.elf', 'scara.hex', 'scara.bin'):
+            (out / name).unlink(missing_ok=True)
     manifest = {'config': args.config, 'mode': args.mode or 'branch default',
                 'completed_utc': datetime.datetime.now(datetime.timezone.utc).isoformat(),
-                'target': 'STM32G474RE', 'diagnostic_mask': args.diagnostic_mask,
+                'target': profile['target'], 'board': args.board, 'clock': profile['clock'],
+                'flash_limit_bytes': profile['flash_bytes'], 'flash_used_bytes': flash_used,
+                'ram_static_bytes': ram_static, 'diagnostic_mask': args.diagnostic_mask,
                 'compiler': version['output'].splitlines()[0],
                 'source': str(root), 'source_hashes': {str(s.relative_to(project)): hashlib.sha256(s.read_bytes()).hexdigest() for s in sources},
                 'results': results, 'passed': not failed, 'status': 'failed' if failed else 'complete'}
     manifest['header_hashes'] = {str(s.relative_to(project)): hashlib.sha256(s.read_bytes()).hexdigest()
                                  for s in sorted(project.rglob('*.h')) if 'Debug' not in s.parts}
-    manifest['linker_sha256'] = hashlib.sha256((project/'STM32G474RETX_FLASH.ld').read_bytes()).hexdigest()
+    manifest['linker_sha256'] = hashlib.sha256(linker.read_bytes()).hexdigest()
+    manifest['linker'] = profile['linker']
     manifest['build_script_sha256'] = hashlib.sha256(pathlib.Path(__file__).read_bytes()).hexdigest()
     manifest['git_head'] = subprocess.check_output(['git', '-C', str(root), 'rev-parse', 'HEAD'], text=True).strip()
     manifest['git_status'] = subprocess.check_output(['git', '-C', str(root), 'status', '--short'], text=True)
@@ -131,6 +183,8 @@ def main():
     if elf.exists() and not failed:
         manifest['elf_sha256'] = hashlib.sha256(elf.read_bytes()).hexdigest()
     manifest_path.write_text(json.dumps(manifest, indent=2))
+    if flash_used is not None:
+        print(f"Flash: {flash_used}/{profile['flash_bytes']} bytes ({args.board})")
     print(('PASS' if not failed else 'FAIL') + ': ' + str(out))
     return bool(failed)
 

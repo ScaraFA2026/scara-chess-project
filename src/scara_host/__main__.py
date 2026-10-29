@@ -7,8 +7,10 @@ import sys
 import subprocess
 
 from .kinematics import load_geometry, solve
-from .protocol import Command, Opcode, Reply, Result, REQUEST_CAN_ID
+from .protocol import Command, GameAction, Opcode, Reply, Result, REQUEST_CAN_ID, pack_game_control, pack_move_labels
 from .transport import SocketCan, UnknownOutcome, transact
+from .runner import execute_recipe, load_recipe, template
+from .session import Session, SessionFailure
 
 
 def integer(text: str) -> int:
@@ -17,7 +19,7 @@ def integer(text: str) -> int:
 
 def identity(parser) -> None:
     parser.add_argument("--session", type=integer, default=0, help="increasing session per boot; nonzero for actions")
-    parser.add_argument("--id", type=integer, default=0, help="0 for STATUS; 1 for OPEN; increasing IDs for actions")
+    parser.add_argument("--id", type=integer, default=0, help="0 for STATUS/APP_STATUS; 1 for OPEN; increasing IDs for actions")
     parser.add_argument("--boot-token", type=integer, default=0, help="current MCU boot token, required to encode or send every action")
 
 
@@ -35,8 +37,14 @@ def parser() -> argparse.ArgumentParser:
         p = sub.add_parser(mode)
         p.add_argument("command", choices=names)
         identity(p)
-        p.add_argument("--arg", type=integer, default=0, help="lease ms, axis, boot token, mask, stage or magnet 0/1")
-        p.add_argument("--values", type=float, nargs="*", default=[], help="output radians and absolute Z mm")
+        p.add_argument("--arg", type=integer, default=0, help="lease ms, axis, boot token, mask, stage, magnet or packed game/labels argument")
+        p.add_argument("--values", type=float, nargs="*", default=[],
+                       help="joint radians, absolute Z mm; rotation degrees; oriented pick/place uses old six targets then two degrees")
+        p.add_argument("--game-action", choices=[a.name.lower().replace("_", "-") for a in GameAction],
+                       help="GAME_CONTROL action, packed automatically; only pause may interrupt active motion")
+        p.add_argument("--game-argument", type=integer, default=0, help="difficulty 1..3 for select-difficulty; otherwise zero")
+        p.add_argument("--source-square", type=integer, help="MOVE_LABELS source index 0..63 (display metadata only)")
+        p.add_argument("--destination-square", type=integer, help="MOVE_LABELS destination index 0..63 (display metadata only)")
         if mode == "send": sending(p)
     for mode in ("ik", "ik-move", "ik-pick-place"):
         p = sub.add_parser(mode)
@@ -55,6 +63,12 @@ def parser() -> argparse.ArgumentParser:
             p.add_argument("--send", action="store_true", help="explicitly send the prepared command")
     p = sub.add_parser("decode-reply")
     p.add_argument("hex")
+    p = sub.add_parser("recipe", help="validate explicit-target JSON by default; --execute is required for CAN")
+    p.add_argument("path", nargs="?")
+    p.add_argument("--template", action="store_true", help="print an intentionally unset JSON template")
+    p.add_argument("--execute", action="store_true", help="execute a reviewed recipe on the named CAN interface")
+    p.add_argument("--interface", help="existing Linux SocketCAN-FD interface")
+    p.add_argument("--session", type=integer, default=None, help="new session number; default is observed session + 1")
     return root
 
 
@@ -64,9 +78,51 @@ def main(argv=None) -> int:
         if args.mode == "decode-reply":
             print(json.dumps(Reply.decode(bytes.fromhex(args.hex)).as_dict(), allow_nan=False))
             return 0
+        if args.mode == "recipe":
+            if args.template:
+                if args.path or args.execute:
+                    raise ValueError("--template cannot be combined with a path or --execute")
+                print(json.dumps(template(), indent=2, allow_nan=False))
+                return 0
+            if not args.path:
+                raise ValueError("recipe requires a JSON path or --template")
+            recipe = load_recipe(args.path)
+            if not args.execute:
+                print(json.dumps(recipe.as_dict(), allow_nan=False))
+                return 0
+            if not recipe.reviewed or not args.interface:
+                raise ValueError("recipe execution requires reviewed=true and --interface")
+            transport = SocketCan(args.interface)
+            try:
+                session = Session(transport, on_reply=lambda r: print(json.dumps(r.as_dict(), allow_nan=False), flush=True))
+                try:
+                    replies = execute_recipe(recipe, session, session_number=args.session)
+                except KeyboardInterrupt:
+                    stop_reply = None
+                    try:
+                        stop_reply = session.stop()
+                    except (SessionFailure, KeyboardInterrupt):
+                        pass
+                    print(json.dumps({"error": "interrupted", "stop_confirmed": stop_reply is not None,
+                                      "stop_reply": stop_reply.as_dict() if stop_reply else None}), file=sys.stderr)
+                    return 130
+                print(json.dumps({"recipe_complete": True, "stop_confirmed": True,
+                                  "stop_reply": replies[-1].as_dict()}, allow_nan=False))
+            finally:
+                transport.close()
+            return 0
         if args.mode in ("encode", "send"):
             op = Opcode[args.command.upper().replace("-", "_")]
-            command = Command(op, args.session, args.id, args.arg, tuple(args.values), args.boot_token)
+            argument = args.arg
+            if args.game_action is not None or args.game_argument:
+                if op != Opcode.GAME_CONTROL or args.game_action is None or args.arg:
+                    raise ValueError("--game-action/--game-argument require game-control and cannot be combined with --arg")
+                argument = pack_game_control(GameAction[args.game_action.upper().replace("-", "_")], args.game_argument)
+            if args.source_square is not None or args.destination_square is not None:
+                if op != Opcode.MOVE_LABELS or args.source_square is None or args.destination_square is None or args.arg:
+                    raise ValueError("both square options require move-labels and cannot be combined with --arg")
+                argument = pack_move_labels(args.source_square, args.destination_square)
+            command = Command(op, args.session, args.id, argument, tuple(args.values), args.boot_token)
         else:
             geometry = load_geometry(args.config)
             if args.mode in ("ik", "ik-move"):
@@ -98,6 +154,11 @@ def main(argv=None) -> int:
         finally:
             transport.close()
         return 0 if reply.result == Result.OK else 2
+    except SessionFailure as exc:
+        print(json.dumps({"error": "session_failed", "message": str(exc),
+                          "stop_confirmed": exc.stop_confirmed,
+                          "operation_reply": exc.reply.as_dict() if exc.reply else None}), file=sys.stderr)
+        return 3
     except UnknownOutcome as exc:
         print(json.dumps({"error": "outcome_unknown", "message": str(exc)}), file=sys.stderr)
         return 3

@@ -7,9 +7,9 @@ typedef enum { GPIO_PIN_RESET, GPIO_PIN_SET } GPIO_PinState;
 typedef struct { uint32_t value; } GPIO_TypeDef;
 typedef struct { uint32_t unused; } SPI_HandleTypeDef;
 typedef struct { uint32_t unused; } FDCAN_HandleTypeDef;
-typedef struct { uint32_t CR1,CCER,BDTR,CNT; } TIM_TypeDef;
+typedef struct { uint32_t CR1,CCER,BDTR,CNT,DIER; } TIM_TypeDef;
 typedef struct { TIM_TypeDef *Instance; } TIM_HandleTypeDef;
-typedef struct { uint32_t APB2ENR,CRRCR,CCIPR; } RCC_TypeDef;
+typedef struct { uint32_t APB2ENR,APB1ENR1,CRRCR,CCIPR; } RCC_TypeDef;
 typedef struct { uint32_t CR,SR,DR; } RNG_TypeDef;
 typedef struct { uint32_t DEMCR; } CoreDebug_Type;
 typedef struct { uint32_t CYCCNT,CTRL; } DWT_Type;
@@ -18,7 +18,8 @@ typedef struct { uint32_t Identifier,IdType,RxFrameType,FDFormat,DataLength; } F
 typedef struct { uint32_t Identifier,IdType,TxFrameType,DataLength,ErrorStateIndicator,BitRateSwitch,FDFormat,TxEventFifoControl; } FDCAN_TxHeaderTypeDef;
 typedef struct { uint32_t BusOff; } FDCAN_ProtocolStatusTypeDef;
 extern GPIO_TypeDef fake_gpio[3];
-extern TIM_TypeDef fake_tim;
+extern TIM_TypeDef fake_tim, fake_tim3;
+extern uint32_t fake_primask;
 extern RCC_TypeDef fake_rcc;
 extern RNG_TypeDef fake_rng;
 extern CoreDebug_Type fake_core;
@@ -28,11 +29,17 @@ extern uint32_t SystemCoreClock;
 #define GPIOB (&fake_gpio[1])
 #define GPIOC (&fake_gpio[2])
 #define TIM1 (&fake_tim)
+#define TIM3 (&fake_tim3)
+#define __get_PRIMASK() (fake_primask)
+#define __disable_irq() ((void)(fake_primask=1U))
+#define __set_PRIMASK(p) ((void)(fake_primask=(p)))
 #define RCC (&fake_rcc)
 #define RNG (&fake_rng)
 #define CoreDebug (&fake_core)
 #define DWT (&fake_dwt)
 #define RCC_APB2ENR_TIM1EN 1U
+#define RCC_APB1ENR1_TIM3EN 2U
+#define TIM_CCER_CC2E 16U
 #define TIM_CR1_CEN 1U
 #define TIM_CCER_CC1E 1U
 #define TIM_BDTR_MOE 1U

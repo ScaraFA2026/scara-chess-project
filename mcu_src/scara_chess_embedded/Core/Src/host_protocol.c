@@ -39,11 +39,14 @@ static bool framing(const uint8_t *f, size_t n) {
 static unsigned payload_length(hp_opcode_t op) {
     switch (op) {
     case HP_STATUS: case HP_DISARM: case HP_STOP: case HP_RECOVER:
-    case HP_HOME_Z: case HP_PROBE: case HP_PREPARE_Z: return 0;
+    case HP_HOME_Z: case HP_PROBE: case HP_PREPARE_Z: case HP_PREPARE_ROTATION:
+    case HP_HOME_ROTATION: case HP_APP_STATUS: return 0;
     case HP_OPEN_SESSION: case HP_ARM: case HP_REFERENCE: case HP_MOVE_Z:
-    case HP_MAGNET: case HP_DIAG_SELECT: case HP_DIAG_STAGE: return 4;
+    case HP_MAGNET: case HP_DIAG_SELECT: case HP_DIAG_STAGE:
+    case HP_MOVE_ROTATION: case HP_GAME_CONTROL: case HP_MOVE_LABELS: return 4;
     case HP_MOVE_JOINT: case HP_MOVE_XY: return 8;
     case HP_PICK_PLACE: return 24;
+    case HP_PICK_PLACE_ORIENTED: return 32;
     default: return 255;
     }
 }
@@ -54,20 +57,23 @@ motion_result_t hp_decode(const uint8_t *f, size_t n, hp_command_t *c) {
     c->boot_token = get32(f + 52);
     unsigned wanted = payload_length(c->opcode);
     if (wanted == 255) return MOTION_UNSUPPORTED;
-    if (f[12] != wanted || (c->opcode == HP_STATUS ? (c->id != 0 || c->boot_token != 0) : c->id == 0) ||
+    bool read_only = c->opcode == HP_STATUS || c->opcode == HP_APP_STATUS;
+    if (f[12] != wanted || (read_only ? (c->id != 0 || c->boot_token != 0) : c->id == 0) ||
         (c->id == UINT32_MAX && c->opcode != HP_STOP && c->opcode != HP_DISARM))
         return MOTION_INVALID;
     unsigned count = 0, offset = 16;
     switch (c->opcode) {
     case HP_OPEN_SESSION: case HP_ARM: case HP_REFERENCE: case HP_MAGNET:
     case HP_DIAG_SELECT: case HP_DIAG_STAGE: case HP_MOVE_JOINT:
+    case HP_GAME_CONTROL: case HP_MOVE_LABELS:
         c->arg = get32(f + 16); offset = 20; break;
     default: break;
     }
     switch (c->opcode) {
-    case HP_MOVE_JOINT: case HP_MOVE_Z: count = 1; break;
+    case HP_MOVE_JOINT: case HP_MOVE_Z: case HP_MOVE_ROTATION: count = 1; break;
     case HP_MOVE_XY: count = 2; break;
     case HP_PICK_PLACE: count = 6; break;
+    case HP_PICK_PLACE_ORIENTED: count = 8; break;
     default: break;
     }
     for (unsigned i = 0; i < count; ++i) {
@@ -76,7 +82,14 @@ motion_result_t hp_decode(const uint8_t *f, size_t n, hp_command_t *c) {
     }
     if ((c->opcode == HP_ARM && (!c->arg || c->arg > HP_MAX_LEASE_MS)) ||
         ((c->opcode == HP_REFERENCE || c->opcode == HP_MOVE_JOINT || c->opcode == HP_MAGNET) && c->arg > 1) ||
-        (c->opcode == HP_DIAG_STAGE && c->arg > 3)) return MOTION_INVALID;
+        (c->opcode == HP_DIAG_STAGE && c->arg > 3) ||
+        (c->opcode == HP_MOVE_LABELS && c->arg > 0xfffU)) return MOTION_INVALID;
+    if (c->opcode == HP_GAME_CONTROL) {
+        unsigned action = c->arg & 0xffU, arg = (c->arg >> 8) & 0xffU;
+        if (c->arg > 0xffffU || action < HP_GAME_SELECT_DIFFICULTY || action > HP_GAME_RECOVER ||
+            (action == HP_GAME_SELECT_DIFFICULTY ? (arg < 1U || arg > 3U) : arg != 0U))
+            return MOTION_INVALID;
+    }
     return MOTION_OK;
 }
 static void header(uint8_t *f, unsigned opcode, uint32_t session, uint32_t id, unsigned n) {
@@ -90,13 +103,15 @@ bool hp_encode_command(const hp_command_t *c, uint8_t f[HP_FRAME_SIZE]) {
     switch (c->opcode) {
     case HP_OPEN_SESSION: case HP_ARM: case HP_REFERENCE: case HP_MAGNET:
     case HP_DIAG_SELECT: case HP_DIAG_STAGE: case HP_MOVE_JOINT:
+    case HP_GAME_CONTROL: case HP_MOVE_LABELS:
         put32(f + 16, c->arg); offset = 20; break;
     default: break;
     }
     switch (c->opcode) {
-    case HP_MOVE_JOINT: case HP_MOVE_Z: count = 1; break;
+    case HP_MOVE_JOINT: case HP_MOVE_Z: case HP_MOVE_ROTATION: count = 1; break;
     case HP_MOVE_XY: count = 2; break;
     case HP_PICK_PLACE: count = 6; break;
+    case HP_PICK_PLACE_ORIENTED: count = 8; break;
     default: break;
     }
     for (unsigned i = 0; i < count; ++i) putfloat(f + offset + 4 * i, c->value[i]);
@@ -141,7 +156,7 @@ bool hp_receive(hp_context_t *ctx, const uint8_t *f, size_t n,
     hp_command_t c;
     motion_result_t decoded = hp_decode(f, n, &c);
     base_reply(ctx, &c, r);
-    if (c.opcode == HP_STATUS) {
+    if (c.opcode == HP_STATUS || c.opcode == HP_APP_STATUS) {
         if (decoded != MOTION_OK) { reject(ctx, r, decoded, HP_DETAIL_BAD_PAYLOAD); return true; }
         bool pending = false;
         r->result = dispatch(user, &c, r, &pending);
@@ -190,7 +205,8 @@ bool hp_receive(hp_context_t *ctx, const uint8_t *f, size_t n,
         if (c.opcode != HP_OPEN_SESSION) { ctx->high_id = c.id; remember(ctx, f, r); }
         return true;
     }
-    if (ctx->active_id && c.opcode != HP_STOP && c.opcode != HP_DISARM && c.opcode != HP_ARM) {
+    bool game_pause = c.opcode == HP_GAME_CONTROL && c.arg == HP_GAME_PAUSE;
+    if (ctx->active_id && c.opcode != HP_STOP && c.opcode != HP_DISARM && c.opcode != HP_ARM && !game_pause) {
         reject(ctx, r, MOTION_BUSY, HP_DETAIL_ACTIVE);
         if (c.opcode != HP_OPEN_SESSION) { ctx->high_id = c.id; remember(ctx, f, r); }
         return true;

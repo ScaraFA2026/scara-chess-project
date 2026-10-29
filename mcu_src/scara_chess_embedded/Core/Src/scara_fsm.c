@@ -10,15 +10,20 @@ void sequence_init(scara_sequence_t *s, const sequence_config_t *c, const sequen
     s->user = u;
 }
 bool sequence_active(const scara_sequence_t *s) {
-    return s && s->stage > SEQ_IDLE && s->stage < SEQ_COMPLETE;
+    return s && ((s->stage > SEQ_IDLE && s->stage < SEQ_COMPLETE) ||
+                 s->stage == SEQ_PICK_ROTATION || s->stage == SEQ_PLACE_ROTATION);
 }
 void sequence_abort(scara_sequence_t *s, motion_result_t reason) {
     if (!s) return;
+    if (s->stage == SEQ_FAULT && s->result != MOTION_OK && s->result != MOTION_BUSY &&
+        s->result != MOTION_CANCELLED)
+        reason = s->result;
     s->stage = SEQ_FAULT;
     s->result = reason == MOTION_OK || reason == MOTION_BUSY ? MOTION_DEVICE_FAULT : reason;
     if (s->ops.stop) s->ops.stop(s->user, s->result);
 }
-motion_result_t sequence_start(scara_sequence_t *s, const float t[6], uint32_t now) {
+static motion_result_t start(scara_sequence_t *s, const float t[6], bool oriented,
+                             float pickup_deg, float place_deg, uint32_t now) {
     if (!s) return MOTION_INVALID;
     if (sequence_active(s))
         return MOTION_BUSY;
@@ -34,6 +39,10 @@ motion_result_t sequence_start(scara_sequence_t *s, const float t[6], uint32_t n
         return MOTION_NOT_CONFIGURED;
     if (!t)
         return MOTION_INVALID;
+    if (oriented && (!s->ops.rotation_preflight || !s->ops.move_rotation))
+        return MOTION_NOT_CONFIGURED;
+    if (oriented && (!isfinite(pickup_deg) || !isfinite(place_deg)))
+        return MOTION_INVALID;
     for (unsigned i = 0; i < 6; ++i)
         if (!isfinite(t[i]))
             return MOTION_INVALID;
@@ -42,7 +51,15 @@ motion_result_t sequence_start(scara_sequence_t *s, const float t[6], uint32_t n
     motion_result_t r = s->ops.preflight(s->user, t, s->config.clearance_mm);
     if (r != MOTION_OK)
         return r;
+    if (oriented) {
+        r = s->ops.rotation_preflight(s->user, pickup_deg, place_deg);
+        if (r != MOTION_OK)
+            return r;
+    }
     memcpy(s->target, t, sizeof(s->target));
+    s->oriented = oriented;
+    s->pickup_deg = pickup_deg;
+    s->place_deg = place_deg;
     s->started_ms = s->stage_ms = now;
     r = s->ops.move_z(s->user, s->config.clearance_mm);
     if (r != MOTION_OK) {
@@ -52,6 +69,13 @@ motion_result_t sequence_start(scara_sequence_t *s, const float t[6], uint32_t n
     s->stage = SEQ_INITIAL_LIFT;
     s->result = MOTION_BUSY;
     return MOTION_OK;
+}
+motion_result_t sequence_start(scara_sequence_t *s, const float t[6], uint32_t now) {
+    return start(s, t, false, 0, 0, now);
+}
+motion_result_t sequence_start_oriented(scara_sequence_t *s, const float t[6],
+                                       float pickup_deg, float place_deg, uint32_t now) {
+    return start(s, t, true, pickup_deg, place_deg, now);
 }
 motion_result_t sequence_tick(scara_sequence_t *s, uint32_t now) {
     if (!s) return MOTION_INVALID;
@@ -72,11 +96,17 @@ motion_result_t sequence_tick(scara_sequence_t *s, uint32_t now) {
     switch (s->stage) {
     case SEQ_INITIAL_LIFT:
     case SEQ_CLEARANCE_LIFT:
+    case SEQ_PICK_ROTATION:
+    case SEQ_PLACE_ROTATION:
         if (!s->ops.clearance(s->user, s->config.clearance_mm)) {
             r = MOTION_UNHOMED;
             break;
         }
-        if (s->stage == SEQ_INITIAL_LIFT) {
+        if (s->oriented && (s->stage == SEQ_INITIAL_LIFT || s->stage == SEQ_CLEARANCE_LIFT)) {
+            bool pickup = s->stage == SEQ_INITIAL_LIFT;
+            r = s->ops.move_rotation(s->user, pickup ? s->pickup_deg : s->place_deg);
+            next = pickup ? SEQ_PICK_ROTATION : SEQ_PLACE_ROTATION;
+        } else if (s->stage == SEQ_INITIAL_LIFT || s->stage == SEQ_PICK_ROTATION) {
             r = s->ops.move_xy(s->user, s->target[0], s->target[1]);
             next = SEQ_APPROACH;
         } else {
