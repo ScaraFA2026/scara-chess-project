@@ -54,7 +54,7 @@ def main() -> int:
         for arm_test, uart in ((1, 1), (1, 0), (0, 0)):
             serial = out / (f"host_uart_{arm_test}_{uart}_test" + suffix)
             run(f"Build UART ARM_TEST={arm_test} HOST_UART={uart}", cc + ["-std=c11", *warning,
-                "-I", "tests/uart_stubs", "-I", inc, f"-DAPP_ARM_TEST={arm_test}",
+                "-I", "tests/uart_stubs", "-I", inc, "-DAPP_DIAGNOSTIC=0", f"-DAPP_ARM_TEST={arm_test}",
                 f"-DAPP_HOST_UART={uart}", "tests/test_host_uart.c",
                 "mcu_src/scara_chess_embedded/Core/Src/host_uart.c", "-o", str(serial)])
             run(f"Run UART ARM_TEST={arm_test} HOST_UART={uart}", [str(serial)])
