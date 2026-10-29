@@ -317,7 +317,10 @@ int main(void) {
         arm.config.sequence.confirmed=true;arm.config.sequence.clearance_mm=50;
         effector.driver_ready=effector.enabled=effector.magnet_on=true;
         r=issue(HP_ARM,2,1000);assert(r.result==MOTION_OK);
-        if(completed_ops[op]==HP_PICK_PLACE)make_game_playing();r=issue(completed_ops[op],3,0);assert(r.phase==HP_ACCEPTED&&actuator_calls==1);
+        if(completed_ops[op]==HP_PICK_PLACE) {
+            make_game_playing();
+        }
+        r=issue(completed_ops[op],3,0);assert(r.phase==HP_ACCEPTED&&actuator_calls==1);
         effector.result=arm.sequence.result=MOTION_OK;
         assert(joints[axis].fault==MOTION_OK);
         active_validation_result[axis]=validation_errors[error];
