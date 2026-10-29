@@ -15,7 +15,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--out', type=pathlib.Path, required=True)
     parser.add_argument('--zig', type=pathlib.Path)
-    parser.add_argument('--quick', action='store_true', help='healthy path in both modes only')
+    parser.add_argument('--quick', action='store_true', help='healthy path in production, diagnostic, ARM-test CAN and ARM-test UART modes')
     parser.add_argument('--keep-going', action='store_true', help='collect all scenario failures')
     parser.add_argument('--case', action='append', dest='cases', help='run only this scenario family (repeatable)')
     parser.add_argument('--verbose', action='store_true', help='print passing scenario names too')
@@ -80,22 +80,36 @@ def main():
           for stage in [*range(1, 10), 12, 13] for policy in [1, 2, 3]],
         *[['recovery', '0', str(policy)] for policy in [1, 2, 3]],
     ]
+    arm_cases = [['healthy']] if args.quick else [
+        ['healthy'], ['wrap'], ['retry'], ['arm-no-button'], ['arm-preconnect'],
+        ['arm-stale-button'], ['arm-foreign-status'], ['arm-new-session'],
+        ['arm-stop-priority'], ['arm-idle-stop'], ['arm-lease'],
+    ]
+    uart_cases = arm_cases if args.quick else arm_cases + [
+        ['arm-can-isolation'], ['arm-serial-loss'], ['arm-spi-serial-loss'],
+    ]
     if args.cases:
-        unknown = set(args.cases) - {case[0] for case in cases}
+        unknown = set(args.cases) - {case[0] for case in cases + uart_cases}
         if unknown:
             parser.error('unknown scenarios: ' + ', '.join(sorted(unknown)))
-        cases = [case for case in cases if case[0] in args.cases]
+    modes = [('diag0', 0, 0, 0, cases), ('diag1', 1, 0, 0, cases),
+             ('arm-can', 0, 1, 0, arm_cases), ('arm-uart', 0, 1, 1, uart_cases)]
     failed = False
-    for diagnostic in [0, 1]:
+    for mode, diagnostic, arm_test, uart, mode_cases in modes:
+        if args.cases:
+            mode_cases = [case for case in mode_cases if case[0] in args.cases]
+        if not mode_cases:
+            continue
         for optimization in ['-O0', '-O2']:
-            name = f'system-diag{diagnostic}-{optimization[1:]}'
+            name = f'system-{mode}-{optimization[1:]}'
             binary = out / (name + ('.exe' if sys.platform == 'win32' else ''))
-            command = common + [optimization, f'-DAPP_DIAGNOSTIC={diagnostic}'] + sources + ['-o', str(binary)]
+            command = common + [optimization, f'-DAPP_DIAGNOSTIC={diagnostic}',
+                                f'-DAPP_ARM_TEST={arm_test}', f'-DAPP_HOST_UART={uart}'] + sources + ['-o', str(binary)]
             if sys.platform != 'win32':
                 command.append('-lm')
             if not run('build-' + name, command):
                 return 1
-            for case in cases:
+            for case in mode_cases:
                 if not run(name + '-' + '-'.join(case), [str(binary)] + case):
                     failed = True
                     if not args.keep_going:

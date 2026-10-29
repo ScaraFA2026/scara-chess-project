@@ -1,6 +1,8 @@
 /* Real runtime/protocol/SCARA/game/sequence/QDD/moteus/Z/rotation/AS5048A/UI/LED
  * logic. Board configuration, HAL clocks/RNG/GPIO/CAN/SPI, timer edge models,
- * LED DMA completion and OLED rendering are test adapters. Generated startup
+ * LED DMA completion, decoded UART frames and OLED rendering are test adapters.
+ * UART framing/registers/IRQs are tested separately in test_host_uart.c.
+ * Generated startup
  * and board clock initialization are not linked. QDD feedback models exact
  * target tracking, not dynamics; the timer model advances in 1 ms steps.
  * All geometry/register values here are artificial software fixtures.
@@ -54,6 +56,38 @@ static uint16_t target_raw[2];
 static unsigned fail_spi_job = 99, spi_calls[4], position_writes[2], tmc_writes;
 static uint8_t replies[1024][64];
 static unsigned reply_count;
+#if APP_HOST_UART
+static UART_HandleTypeDef fake_uart;
+static uint8_t uart_input[64];
+static bool uart_pending, uart_initialized;
+static bool uart_loss_during_spi;
+static uint32_t uart_errors;
+static unsigned uart_tx;
+UART_HandleTypeDef *board_uart_handle(void) { return &fake_uart; }
+bool host_uart_init(UART_HandleTypeDef *uart) {
+  uart_initialized = uart == &fake_uart;
+  return uart_initialized;
+}
+bool host_uart_receive(uint8_t frame[64]) {
+  if (!uart_pending || uart_errors)
+    return false;
+  memcpy(frame, uart_input, 64);
+  uart_pending = false;
+  return true;
+}
+HAL_StatusTypeDef host_uart_try_send(const uint8_t frame[64]) {
+  assert(uart_initialized && reply_count < 1024);
+  memcpy(replies[reply_count++], frame, 64);
+  ++uart_tx;
+  return HAL_OK;
+}
+uint32_t host_uart_take_errors(void) {
+  uint32_t errors = uart_errors;
+  uart_errors = 0;
+  return errors;
+}
+bool host_uart_healthy(void) { return uart_initialized; }
+#endif
 typedef struct {
   uint32_t start, count, period, first, emitted;
   int dir;
@@ -144,6 +178,19 @@ HAL_StatusTypeDef HAL_SPI_TransmitReceive(SPI_HandleTypeDef *s, uint8_t *tx,
                  : (GPIOC->odr & CS_J0_ENCODER_Pin) ? 1
                                                     : 0;
   ++spi_calls[job];
+#if APP_HOST_UART
+  if (uart_loss_during_spi) {
+    /* Interrupt loss after the host poll, just before the dwell deadline.
+     * Advancing the artificial clock models preemption inside this SPI call;
+     * it remains within the runtime's 20 ms foreground budget. */
+    assert(arm.sequence.stage == SEQ_PICK_DWELL);
+    uint32_t elapsed = ms - arm.sequence.stage_ms;
+    assert(elapsed < arm.sequence.config.pickup_dwell_ms);
+    ms += arm.sequence.config.pickup_dwell_ms - elapsed;
+    uart_loss_during_spi = false;
+    uart_errors |= HOST_UART_RX_OVERFLOW;
+  }
+#endif
   if (spi_fail || job == fail_spi_job)
     return HAL_TIMEOUT;
   if (s == &hspi3) {
@@ -623,17 +670,16 @@ static hp_reply_t decode_reply(const uint8_t *p) {
   memcpy(r.value, p + 32, sizeof r.value);
   return r;
 }
-static uint32_t next_id = 1, last_request_arg;
+static uint32_t next_id = 1, last_request_arg, session_id = 10;
 static hp_command_t command(hp_opcode_t op, uint32_t arg) {
   bool readonly = op == HP_STATUS || op == HP_APP_STATUS;
   return (hp_command_t){.opcode = op,
-                        .session = readonly ? 0 : 10,
+                        .session = readonly && !APP_ARM_TEST ? 0 : session_id,
                         .id = readonly ? 0 : next_id++,
                         .boot_token = readonly ? 0 : host.boot_token,
                         .arg = arg};
 }
-static hp_reply_t send_request(const hp_command_t *c) {
-  last_request_arg = c->arg;
+static void enqueue_can_request(const hp_command_t *c) {
   assert(rx_at[1] == rx_n[1]);
   rx_n[1] = 1;
   rx_at[1] = 0;
@@ -645,6 +691,19 @@ static hp_reply_t send_request(const hp_command_t *c) {
                                  .FDFormat = FDCAN_FD_CAN,
                                  .DataLength = 15};
   assert(hp_encode_command(c, p->data));
+}
+static void enqueue_request(const hp_command_t *c) {
+#if APP_HOST_UART
+  assert(!uart_pending);
+  assert(hp_encode_command(c, uart_input));
+  uart_pending = true;
+#else
+  enqueue_can_request(c);
+#endif
+}
+static hp_reply_t send_request(const hp_command_t *c) {
+  last_request_arg = c->arg;
+  enqueue_request(c);
   unsigned first = reply_count;
   for (unsigned i = 0; i < 20; ++i) {
     step();
@@ -686,7 +745,7 @@ static void check_ok(hp_reply_t r) {
             game.state, last_request_arg);
   assert(r.result == MOTION_OK);
 }
-static void fixture(void) {
+static void boot_fixture(bool connect) {
   GPIOA->odr = GPIOB->odr = GPIOC->odr = UINT16_MAX;
   GPIOB->idr = BUTTON1_Pin | BUTTON2_Pin | ROT_BTN_Pin | ROT_A_Pin | ROT_B_Pin;
   for (unsigned i = 0; i < 2; ++i) {
@@ -705,11 +764,38 @@ static void fixture(void) {
   hp_reply_t boot = simple(HP_STATUS, 0);
   check_ok(boot);
   assert(boot.boot_token);
-  check_ok(simple(HP_OPEN_SESSION, boot.boot_token));
+  if (connect)
+    check_ok(simple(HP_OPEN_SESSION, boot.boot_token));
   if (APP_DIAGNOSTIC) {
     check_ok(simple(HP_DIAG_SELECT, SYSTEM_COMPONENTS));
     check_ok(simple(HP_DIAG_STAGE, 3));
   }
+}
+#if APP_ARM_TEST
+static void button_level(uint16_t pin, bool pressed) {
+  if (pressed)
+    GPIOB->idr &= ~pin;
+  else
+    GPIOB->idr |= pin;
+  steps(UI_INPUTS_DEBOUNCE_MS + 3);
+}
+static unsigned arm_test_readiness(void) {
+  hp_reply_t application = simple(HP_APP_STATUS, 0);
+  check_ok(application);
+  assert((unsigned)application.value[2] & (1U << 7));
+  return (unsigned)application.value[2];
+}
+static void request_arm_test(void) {
+  button_level(BUTTON1_Pin, true);
+  assert(arm_test_readiness() & (1U << 8));
+  button_level(BUTTON1_Pin, false);
+}
+#endif
+static void fixture(void) {
+  boot_fixture(true);
+#if APP_ARM_TEST
+  request_arm_test();
+#endif
   if (startup_retry) {
     hp_command_t prepare = command(HP_PREPARE_Z, 0);
     fail_spi_job = 2;
@@ -1003,6 +1089,142 @@ static void passive_can_readiness(unsigned axis) {
   puts("passive CAN loss removes READY despite fresh AS5048A; restored CAN "
        "requires confirmation");
 }
+#if APP_ARM_TEST
+static void assert_setup_denied(void) {
+  unsigned starts = pwm_starts, writes = tmc_writes, magnets = magnet_writes;
+  const hp_opcode_t blocked[] = {HP_PREPARE_Z, HP_PREPARE_ROTATION,
+                                HP_REFERENCE, HP_ARM, HP_HOME_Z,
+                                HP_HOME_ROTATION};
+  for (unsigned i = 0; i < sizeof blocked / sizeof blocked[0]; ++i) {
+    hp_reply_t r = simple(blocked[i], blocked[i] == HP_ARM ? 10000 : 0);
+    assert(r.phase == HP_REJECTED && r.result != MOTION_OK);
+  }
+  hp_reply_t r = simple(HP_GAME_CONTROL, HP_GAME_START);
+  assert(r.phase == HP_REJECTED && r.result != MOTION_OK);
+  assert(!armed && starts == pwm_starts && writes == tmc_writes &&
+         magnets == magnet_writes);
+}
+static bool arm_test_boot_case(const char *name) {
+  bool no_button = !strcmp(name, "arm-no-button");
+  bool preconnect = !strcmp(name, "arm-preconnect");
+  bool stale = !strcmp(name, "arm-stale-button");
+  bool foreign = !strcmp(name, "arm-foreign-status");
+  bool replace = !strcmp(name, "arm-new-session");
+  bool stop_priority = !strcmp(name, "arm-stop-priority");
+  if (!no_button && !preconnect && !stale && !foreign && !replace &&
+      !stop_priority)
+    return false;
+  boot_fixture(!preconnect);
+  if (preconnect) {
+    button_level(BUTTON1_Pin, true);
+    check_ok(simple(HP_OPEN_SESSION, host.boot_token));
+    steps(30); /* A held pre-session button is not a new request. */
+    assert(!(arm_test_readiness() & (1U << 8)));
+    assert_setup_denied();
+    button_level(BUTTON1_Pin, false);
+    request_arm_test();
+  } else if (stop_priority) {
+    GPIOB->idr &= ~(BUTTON1_Pin | BUTTON2_Pin);
+    steps(UI_INPUTS_DEBOUNCE_MS + 3);
+    assert(!(arm_test_readiness() & (1U << 8)));
+    assert_setup_denied();
+  } else if (!no_button) {
+    request_arm_test();
+    if (stale) {
+      steps(1001);
+    } else if (foreign) {
+      for (unsigned i = 0; i < 4; ++i) {
+        steps(300);
+        hp_command_t status = command(HP_APP_STATUS, 0);
+        status.session = 999;
+        check_ok(send_request(&status));
+      }
+    } else {
+      session_id = 11;
+      next_id = 1; /* New protocol sessions begin at identity one. */
+      check_ok(simple(HP_OPEN_SESSION, host.boot_token));
+      assert(host.session == session_id);
+    }
+    assert(!(arm_test_readiness() & (1U << 8)));
+    assert_setup_denied();
+  } else {
+    assert(!(arm_test_readiness() & (1U << 8)));
+    assert_setup_denied();
+  }
+  assert(!armed && !pwm_starts && !rotation_edges && !magnet_on_writes &&
+         !arm.ef->driver_ready && !arm.rotation->driver_ready);
+  return true;
+}
+static void arm_test_idle_stop(void) {
+  assert(game.state == APP_GAME_PLAYING && (arm_test_readiness() & (1U << 8)));
+  hp_command_t stop = command(HP_STOP, 0);
+  check_ok(send_request(&stop));
+  check_ok(wait_complete(stop.id, 2100));
+  assert(!(arm_test_readiness() & (1U << 8)) && !armed);
+  unsigned starts = pwm_starts, magnets = magnet_writes;
+  button_level(BUTTON1_Pin, true);
+  steps(50); /* Holding/repressing in FAULT cannot restart setup. */
+  assert(!(arm_test_readiness() & (1U << 8)));
+  assert_setup_denied();
+  quiet_after_fault(starts, magnets);
+}
+static void arm_test_lease(void) {
+  check_ok(simple(HP_ARM, 25));
+  steps(40);
+  assert(!armed && arm.fault == MOTION_TIMEOUT && game.state == APP_GAME_FAULT);
+  assert(!(arm_test_readiness() & (1U << 8)));
+  assert_setup_denied();
+  quiet_after_fault(pwm_starts, magnet_writes);
+}
+#if APP_HOST_UART
+static void arm_test_can_isolation(void) {
+  hp_command_t pick;
+  start_pick(&pick);
+  reach_stage(SEQ_PICK_DWELL);
+  uint32_t active = host.active_id, previous_session = host.session;
+  /* A duplicate identity must also be blocked before protocol history can
+   * bypass dispatch. Unowned reads cannot redirect asynchronous completion. */
+  hp_command_t attempts[] = {pick, command(HP_STATUS, 0), command(HP_STOP, 0),
+                            command(HP_OPEN_SESSION, host.boot_token)};
+  attempts[3].session = 999;
+  for (unsigned i = 0; i < sizeof attempts / sizeof attempts[0]; ++i) {
+    unsigned replies_before = reply_count;
+    enqueue_can_request(&attempts[i]);
+    step();
+    assert(reply_count == replies_before && host.session == previous_session &&
+           host.active_id == active && armed && tx_host == 0);
+  }
+  check_ok(wait_complete(pick.id, 1500));
+  assert(game.state == APP_GAME_PLAYING && uart_tx && tx_host == 0 &&
+         (arm_test_readiness() & (1U << 8)));
+}
+static void arm_test_serial_loss(bool during_spi) {
+  hp_command_t pick;
+  start_pick(&pick);
+  reach_stage(SEQ_PICK_DWELL);
+  unsigned magnets = magnet_writes;
+  unsigned starts = pwm_starts;
+  if (during_spi) {
+    uart_loss_during_spi = true;
+    for (unsigned n = 0; n < 10 && uart_loss_during_spi; ++n)
+      step();
+    assert(!uart_loss_during_spi);
+    /* The lift becoming due during SPI must never be dispatched. */
+    assert(pwm_starts == starts && arm.ef->phase != EF_SETUP);
+  } else {
+    uart_errors = HOST_UART_RX_OVERFLOW;
+    step();
+  }
+  assert(!armed && arm.fault == MOTION_COMM && game.state == APP_GAME_FAULT &&
+         arm.ef->magnet_on);
+  hp_reply_t r = wait_complete(pick.id, 20);
+  assert(r.result == MOTION_COMM);
+  assert(!(arm_test_readiness() & (1U << 8)));
+  assert_setup_denied();
+  quiet_after_fault(pwm_starts, magnets);
+}
+#endif
+#endif
 static void report(void) {
   for (unsigned i = 0; i < burst_count; ++i) {
     burst_t *b = &bursts[i];
@@ -1016,16 +1238,23 @@ static void report(void) {
            magnet_time[i], magnet_height[i], magnet_value[i]);
   printf("rotation_edges=%u rotation_checks=%u led_frames=%u oled_rows=%u\n",
          rotation_edges, rotation_checks, led_frames, oled_rows);
-  printf("PASS: diag=%u policy=%u ledger_checks=%u moving_checks=%u "
+  printf("PASS: diag=%u arm_test=%u uart=%u policy=%u ledger_checks=%u moving_checks=%u "
          "partial_stops=%u plant_steps=%" PRId64 " committed=%" PRId64
          " valid=%u spi=%u,%u,%u motor_writes=%u,%u\n",
-         APP_DIAGNOSTIC, review_policy, ledger_checks, moving_ledger_checks,
+         APP_DIAGNOSTIC, APP_ARM_TEST, APP_HOST_UART, review_policy,
+         ledger_checks, moving_ledger_checks,
          partial_stops, plant_steps, arm.ef->position_steps,
          arm.ef->position_valid, spi_calls[0], spi_calls[1], spi_calls[2],
          position_writes[0], position_writes[1]);
 }
 int main(int argc, char **argv) {
   assert(argc >= 2);
+#if APP_ARM_TEST
+  if (arm_test_boot_case(argv[1])) {
+    report();
+    return 0;
+  }
+#endif
   if (argc > 3)
     review_policy = (qdd_stop_policy_t)atoi(argv[3]);
   if (strcmp(argv[1], "wrap") == 0)
@@ -1033,6 +1262,30 @@ int main(int argc, char **argv) {
   startup_retry = !strcmp(argv[1], "prepare-retry");
   fixture_ready_only = !strcmp(argv[1], "passive-can-readiness");
   fixture();
+#if APP_ARM_TEST
+  if (!strcmp(argv[1], "arm-idle-stop")) {
+    arm_test_idle_stop();
+    report();
+    return 0;
+  }
+  if (!strcmp(argv[1], "arm-lease")) {
+    arm_test_lease();
+    report();
+    return 0;
+  }
+#if APP_HOST_UART
+  if (!strcmp(argv[1], "arm-can-isolation")) {
+    arm_test_can_isolation();
+    report();
+    return 0;
+  }
+  if (!strcmp(argv[1], "arm-serial-loss") || !strcmp(argv[1], "arm-spi-serial-loss")) {
+    arm_test_serial_loss(!strcmp(argv[1], "arm-spi-serial-loss"));
+    report();
+    return 0;
+  }
+#endif
+#endif
   if (fixture_ready_only) {
     assert(argc >= 3);
     passive_can_readiness((unsigned)atoi(argv[2]));

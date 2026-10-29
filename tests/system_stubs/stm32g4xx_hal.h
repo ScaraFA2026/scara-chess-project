@@ -3,6 +3,9 @@
 #include <stdint.h>
 #define STM32G4xx_HAL_FDCAN_H
 typedef enum { HAL_OK, HAL_ERROR, HAL_BUSY, HAL_TIMEOUT } HAL_StatusTypeDef;
+/* Full-system tests substitute the decoded UART frame boundary. Actual UART
+ * registers, COBS framing and interrupt callbacks have their own HAL tests. */
+typedef struct { unsigned unused; } UART_HandleTypeDef;
 typedef enum { GPIO_PIN_RESET, GPIO_PIN_SET } GPIO_PinState;
 typedef struct {
   uint32_t odr, idr;

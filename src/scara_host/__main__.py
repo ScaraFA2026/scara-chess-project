@@ -1,4 +1,4 @@
-"""Offline encoding is the default. Only send or --send opens SocketCAN."""
+"""Offline validation is the default. Sending requires send, --send, or --execute."""
 from __future__ import annotations
 
 import argparse
@@ -11,6 +11,8 @@ from .protocol import Command, GameAction, Opcode, Reply, Result, REQUEST_CAN_ID
 from .transport import SocketCan, UnknownOutcome, transact
 from .runner import execute_recipe, load_recipe, template
 from .session import Session, SessionFailure
+from .serial_transport import SerialTransport
+from .arm_test import load_setup, run_console, setup_template
 
 
 def integer(text: str) -> int:
@@ -69,6 +71,17 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument("--execute", action="store_true", help="execute a reviewed recipe on the named CAN interface")
     p.add_argument("--interface", help="existing Linux SocketCAN-FD interface")
     p.add_argument("--session", type=integer, default=None, help="new session number; default is observed session + 1")
+    p = sub.add_parser("arm-test", help="interactive PC-as-Jetson mode; requires physical BUTTON1 after connection",
+                       description="Connect, press BUTTON1, and wait for real homing/PLAYING. Then type the displayed "
+                                   "ready code to enable commands; text pasted before setup finished is discarded. "
+                                   "Ctrl+C, stop, quit, or EOF requests STOP throughout setup and play.")
+    p.add_argument("path", nargs="?", help="reviewed setup JSON containing explicit absolute clearance Z")
+    p.add_argument("--template", action="store_true", help="print an intentionally unset setup template")
+    p.add_argument("--execute", action="store_true", help="open the transport, wait for BUTTON1, then set up the real FSM")
+    connection = p.add_mutually_exclusive_group()
+    connection.add_argument("--serial", help="ST-LINK VCP port, e.g. COM5; 115200 8N1; optional pyserial required")
+    connection.add_argument("--interface", help="existing Linux SocketCAN-FD interface")
+    p.add_argument("--session", type=integer, default=None, help="new session number; default is observed session + 1")
     return root
 
 
@@ -78,6 +91,35 @@ def main(argv=None) -> int:
         if args.mode == "decode-reply":
             print(json.dumps(Reply.decode(bytes.fromhex(args.hex)).as_dict(), allow_nan=False))
             return 0
+        if args.mode == "arm-test":
+            if args.template:
+                if args.path or args.execute or args.serial or args.interface:
+                    raise ValueError("--template cannot be combined with execution or connection options")
+                print(json.dumps(setup_template(), indent=2, allow_nan=False))
+                return 0
+            if not args.path:
+                raise ValueError("arm-test requires a setup JSON path or --template")
+            setup = load_setup(args.path)
+            if not args.execute:
+                print(json.dumps(setup.as_dict(), allow_nan=False))
+                return 0
+            if not setup.reviewed or not (args.serial or args.interface):
+                raise ValueError("ARM-test execution requires reviewed=true and --serial or --interface")
+            transport = SerialTransport(args.serial) if args.serial else SocketCan(args.interface)
+            try:
+                session = Session(transport)
+                try:
+                    reply = run_console(setup, session, session_number=args.session,
+                                        emit=lambda text: print(text, flush=True))
+                except KeyboardInterrupt as exc:
+                    print(json.dumps({"error": "interrupted", "stop_confirmed": getattr(exc, "stop_confirmed", False)}),
+                          file=sys.stderr)
+                    return 130
+                print(json.dumps({"arm_test_stopped": True, "stop_confirmed": True,
+                                  "stop_reply": reply.as_dict()}, allow_nan=False))
+                return 0
+            finally:
+                transport.close()
         if args.mode == "recipe":
             if args.template:
                 if args.path or args.execute:

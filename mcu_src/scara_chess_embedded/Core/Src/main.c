@@ -22,6 +22,7 @@
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
 #include "app_runtime.h"
+#include "app_build.h"
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -136,6 +137,12 @@ int main(void)
 
 #else
   MX_LPUART1_Init();
+#endif
+
+  /* ARM-test UART runs below CAN (0), EF stepping (1), and LED DMA (2). */
+#if APP_ARM_TEST && APP_HOST_UART
+  HAL_NVIC_SetPriority(LPUART1_IRQn, 3U, 0U);
+  HAL_NVIC_EnableIRQ(LPUART1_IRQn);
 #endif
 
   /* Infinite loop */
