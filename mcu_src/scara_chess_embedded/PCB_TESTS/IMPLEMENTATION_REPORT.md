@@ -58,7 +58,7 @@ component alone. These use #if, so setting a flag to 0 actually disables it.
 | QDD_BLOCKING_TEST | Same QDD sequence with a bounded blocking reply wait | Same physical/output sequence; main-loop calls can block up to 100 ms; incompatible with comprehensive mode |
 | STEPPER_J2_COMPONENT_TEST | PC8 SPI CS, PA6 EN, PC1 DIR, PC0 STEP | SPI PASS, 256 pulses at 500 Hz forward then reverse, driver disabled; observe motor rotation |
 | STEPPER_EF_COMPONENT_TEST | PA15 SPI CS, PB10 EN, PB2 DIR, PA7 STEP | Same stepper sequence on the rotation channel; opt-in even in comprehensive mode |
-| MAGNET_COMPONENT_TEST | PB12 control of Adafruit 5648 | One ON/OFF pulse after startup; verify indicator/output and eventual load response; opt-in |
+| MAGNET_COMPONENT_TEST | PB12 control of Adafruit 5648 | Continuous ON after one second for pickup testing; remove load power to stop; opt-in |
 | COMPREHENSIVE_TEST | Shared-bus/interrupt operation and combined UI | Individual messages plus button toggles/LED color on all OLEDs and loop-duration statistics |
 
 Buttons, OLED labels and NeoPixel tests were implemented earlier in this sprint.
@@ -402,23 +402,33 @@ and https://www.analog.com/media/en/technical-documentation/data-sheets/tmc2240_
 ## Electromagnet / Adafruit 5648 MOSFET
 
 MAGNET_COMPONENT_TEST defaults to 0 and is not automatically included by the
-comprehensive flag. The test holds PB12 LOW, waits one second, drives HIGH for
-100 ms, and returns LOW once per reset. SysTick enforces the off deadline even
-if foreground printing or a blocking CAN transaction takes longer. Expected
-serial output: armed, ON, then OFF/pulse complete. This verifies the commanded
-GPIO sequence; there is no current or magnetic-field feedback for this output.
+comprehensive flag. On 29 October 2026, the owner requested continuous activation
+for pickup testing. With MAGNET_TEST_HOLD_ON=1 (the new default in magnet_test.h),
+the test holds PB12 LOW, waits one second, then leaves it HIGH. Expected output:
+armed, then "Magnet: ON (continuous). Remove load power to stop." There is no
+automatic shutoff in this mode. Reset re-arms the test and turns it on again after
+the startup wait; remove the load supply to end the pickup test.
+
+Set MAGNET_TEST_HOLD_ON=0 to restore the 100 ms pulse. SysTick enforces the timed
+mode's off deadline even if foreground printing or a blocking CAN transaction
+takes longer. Timed mode prints armed, ON, then OFF/pulse complete. Both modes
+verify the commanded GPIO sequence; neither reads current or magnetic feedback.
+The 25 October designer handoff describes the earlier timed-pulse behavior.
 
 The selected Adafruit 5648 module accepts 3.3 V control, switches a 3–30 V load,
 and includes a flyback diode. Adafruit specifies 1.5 A continuous / 3 A peak.
-The actual electromagnet remains unspecified: its supply, current, and permissible
-energizing time must be checked before attaching it. The 100 ms test pulse is a
-software test setting, not a verified load rating. Start with the module indicator
-or a suitable dummy load. No additional driver library is necessary.
+The selected electromagnet's supply, current, and permissible energizing time
+remain unconfirmed. Continuous-mode authorization is not verification of its
+continuous-duty rating. No additional driver library is necessary.
 
 Reference: https://www.adafruit.com/product/5648
 
-Host simulation passed single-pulse behavior, the 100 ms tick deadline, tick
+Earlier host simulation passed single-pulse behavior, the 100 ms tick deadline, tick
 wraparound and shutdown without foreground polling. ARM compilation also passed.
+The 29 October update passed temporary sanitized host checks of both modes,
+including startup timing, sustained ON, timed shutdown, reinitialization and tick
+rollover. The CubeIDE-generated hold-mode build and timed-mode script build passed.
+No hardware was flashed or physically tested by these checks.
 
 ## Combined display and loop timing
 
