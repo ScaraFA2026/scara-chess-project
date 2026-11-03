@@ -1,4 +1,6 @@
 #include "tests.h"
+
+#if PCB_TEST_MODE
 #include "qdd_test.h"
 #include "stepper_test.h"
 #include "magnet_test.h"
@@ -131,3 +133,5 @@ void pcb_tests_tick(void)
     rotary_test_tick();
 #endif
 }
+
+#endif /* PCB_TEST_MODE */

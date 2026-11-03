@@ -1,6 +1,6 @@
 
 #include "tests.h"
-#if !PCB_TEST_MODE
+#if !PCB_TEST_MODE && !ARM_TEST_MODE
 #include "main.h"
 #include "stm32g4xx_hal_spi.h"
 #include "TMC2240.h"

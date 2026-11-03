@@ -22,7 +22,7 @@
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
 #include "tests.h"
-#if !PCB_TEST_MODE
+#if !PCB_TEST_MODE && !ARM_TEST_MODE
 #include "scara_fsm.h"
 #endif
 /* USER CODE END Includes */
@@ -79,7 +79,7 @@ static void MX_TIM3_Init(void);
 
 /* Private user code ---------------------------------------------------------*/
 /* USER CODE BEGIN 0 */
-#if !PCB_TEST_MODE
+#if !PCB_TEST_MODE && !ARM_TEST_MODE
 /* Poll RX FIFO1 once. Returns true and fills id/data/len if a frame was read. */
 bool FDCAN_PollFifo1(uint32_t* id, uint8_t* data, uint32_t* len)
 {
@@ -217,7 +217,7 @@ int main(void)
   MX_TIM2_Init();
   MX_TIM3_Init();
   /* USER CODE BEGIN 2 */
-#if !PCB_TEST_MODE
+#if !PCB_TEST_MODE && !ARM_TEST_MODE
   OLED_Init();
 
   if (HAL_FDCAN_ConfigGlobalFilter(&hfdcan1,
@@ -279,7 +279,9 @@ int main(void)
 	  /* Keep the TMC2240 output stage disabled (EN is active low) until configured */
 	  HAL_GPIO_WritePin(STEP_J2_EN_GPIO_Port, STEP_J2_EN_Pin, GPIO_PIN_SET);
 
-#if PCB_TEST_MODE
+#if ARM_TEST_MODE
+    arm_tests_init();
+#elif PCB_TEST_MODE
     pcb_tests_init();
 #else
 	if (moteus_can_init(&hfdcan1) != HAL_OK)
@@ -292,9 +294,13 @@ int main(void)
 #endif
 	while(1)
 	  {
-#if PCB_TEST_MODE
+#if ARM_TEST_MODE || PCB_TEST_MODE
         uint32_t loop_started = HAL_GetTick();
+#if ARM_TEST_MODE
+        arm_tests_run();
+#else
         pcb_tests_run();
+#endif
         /* HAL_Delay adds an extra tick; wait against the loop's own deadline. */
         while ((uint32_t)(HAL_GetTick() - loop_started) < 20) __WFI();
 #else

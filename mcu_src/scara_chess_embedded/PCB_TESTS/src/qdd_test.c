@@ -1,5 +1,7 @@
 #include "qdd_test.h"
 #include "tests.h"
+
+#if !ARM_TEST_MODE
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
@@ -256,3 +258,5 @@ void HAL_FDCAN_RxFifo0Callback(FDCAN_HandleTypeDef *can, uint32_t interrupts)
 }
 #endif
 
+
+#endif /* !ARM_TEST_MODE */

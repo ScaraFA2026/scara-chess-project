@@ -191,7 +191,9 @@ void SysTick_Handler(void)
   /* USER CODE END SysTick_IRQn 0 */
   HAL_IncTick();
   /* USER CODE BEGIN SysTick_IRQn 1 */
-#if PCB_TEST_MODE
+#if ARM_TEST_MODE
+  arm_tests_tick();
+#elif PCB_TEST_MODE
   pcb_tests_tick();
 #endif
 

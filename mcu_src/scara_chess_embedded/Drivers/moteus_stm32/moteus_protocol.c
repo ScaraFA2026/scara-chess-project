@@ -72,13 +72,16 @@ float moteus_decode_value(const uint8_t* data, float scale, moteus_resolution_t 
             return (float)val * scale;
         }
         case MOTEUS_RES_INT32: {
-            int32_t val = (int32_t)(data[0] | (data[1] << 8) |
-                                    (data[2] << 16) | (data[3] << 24));
+            int32_t val = (int32_t)((uint32_t)data[0] | ((uint32_t)data[1] << 8) |
+                                    ((uint32_t)data[2] << 16) | ((uint32_t)data[3] << 24));
             return (float)val * scale;
         }
         case MOTEUS_RES_FLOAT: {
             union { float f; uint32_t u; } conv;
-            conv.u = data[0] | (data[1] << 8) | (data[2] << 16) | (data[3] << 24);
+            /* Unsigned shifts also cover negative floats (bit 31 set) without
+             * overflowing a promoted signed int while assembling the bytes. */
+            conv.u = (uint32_t)data[0] | ((uint32_t)data[1] << 8) |
+                     ((uint32_t)data[2] << 16) | ((uint32_t)data[3] << 24);
             return conv.f;
         }
         default:

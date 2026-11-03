@@ -23,7 +23,7 @@ output.mkdir(parents=True, exist_ok=True)
 tool_prefix = str(Path(compiler).with_name("arm-none-eabi-"))
 cpu = ["-mcpu=cortex-m4", "-mthumb", "-mfpu=fpv4-sp-d16", "-mfloat-abi=hard"]
 includes = [
-    "Core/Inc", "PCB_TESTS/include", "Drivers/STM32G4xx_HAL_Driver/Inc",
+    "Core/Inc", "PCB_TESTS/include", "ARM_TESTS/include", "Drivers/STM32G4xx_HAL_Driver/Inc",
     "Drivers/STM32G4xx_HAL_Driver/Inc/Legacy", "Drivers/BSP/STM32G4xx_Nucleo",
     "Drivers/CMSIS/Device/ST/STM32G4xx/Include", "Drivers/CMSIS/Include",
     "Drivers/oled/include", "Drivers/oled/u8g2", "Drivers/moteus_stm32",
