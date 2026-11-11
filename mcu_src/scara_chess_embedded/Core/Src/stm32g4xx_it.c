@@ -22,7 +22,14 @@
 #include "stm32g4xx_it.h"
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
+#include "motion_config.h"
 #include "tests.h"
+#if END_EFFECTOR_TEST_MODE
+#include "end_effector_demo.h"
+#endif
+#if FSM_MODE
+#include "scara_fsm.h"
+#endif
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -191,10 +198,14 @@ void SysTick_Handler(void)
   /* USER CODE END SysTick_IRQn 0 */
   HAL_IncTick();
   /* USER CODE BEGIN SysTick_IRQn 1 */
-#if ARM_TEST_MODE
+#if END_EFFECTOR_TEST_MODE
+  end_effector_demo_tick();
+#elif ARM_TEST_MODE
   arm_tests_tick();
 #elif PCB_TEST_MODE
   pcb_tests_tick();
+#elif FSM_MODE
+  scara_fsm_tick();
 #endif
 
   /* USER CODE END SysTick_IRQn 1 */

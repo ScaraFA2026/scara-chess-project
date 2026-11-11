@@ -3,16 +3,7 @@
 
 #include "arm_tests.h"
 
-/* ARM_TEST_MODE selects the progress demo. With it off, keep PCB test mode
- * enabled even when all component flags are zero. Both modes at 0 select the
- * unfinished legacy application, whose sources are excluded from test builds. */
-#ifndef PCB_TEST_MODE
-#define PCB_TEST_MODE (!ARM_TEST_MODE)
-#endif
-
-#if (PCB_TEST_MODE != 0 && PCB_TEST_MODE != 1) || (PCB_TEST_MODE && ARM_TEST_MODE)
-#error "Select exactly one test mode, with numeric 0/1 flags. Legacy mode uses both 0."
-#endif
+/* Explicit PCB_TEST_MODE=1 selects component tests; default firmware uses FSM. */
 
 /* Set to 1 to enable a test, or 0 to disable it. */
 #ifndef BUTTON_COMPONENT_TEST

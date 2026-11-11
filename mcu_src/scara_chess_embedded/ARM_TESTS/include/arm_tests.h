@@ -1,15 +1,8 @@
 #ifndef ARM_TESTS_H
 #define ARM_TESTS_H
 
-/* progress_demo defaults to the arm demo. Set this to 0 to use PCB_TESTS.
- * An explicit -DPCB_TEST_MODE=1 (the PCB build script) selects PCB tests too. */
-#ifndef ARM_TEST_MODE
-#if defined(PCB_TEST_MODE) && PCB_TEST_MODE
-#define ARM_TEST_MODE 0
-#else
-#define ARM_TEST_MODE 1
-#endif
-#endif
+/* Explicit ARM_TEST_MODE=1 selects the preserved progress demo. */
+#include "motion_config.h"
 
 /* Numeric flags, matching the PCB_TESTS selection pattern. */
 #ifndef ARM_PICK_PLACE_TEST

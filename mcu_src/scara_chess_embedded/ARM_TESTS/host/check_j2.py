@@ -19,6 +19,7 @@ with tempfile.TemporaryDirectory(prefix="arm-j2-check-") as output:
             "-DARM_J2_DOWN_DIR_HIGH=" + str(down_high),
             "-I" + str(output), "-I" + str(host),
             "-I" + str(root / "ARM_TESTS/include"),
+            "-I" + str(root / "Core/Inc"),
             "-I" + str(root / "Drivers/tmc2240_stm32/Inc"),
             str(host / "check_j2.c"), str(root / "ARM_TESTS/src/arm_j2.c"),
             str(root / "Drivers/tmc2240_stm32/Src/TMC2240.c"),

@@ -13,6 +13,7 @@ with tempfile.TemporaryDirectory(prefix="qdd-check-") as output:
         "-include", str(root / "PCB_TESTS/host/qdd_hal.h"),
         "-I" + str(root / "PCB_TESTS/include"),
         "-I" + str(root / "ARM_TESTS/include"),
+        "-I" + str(root / "Core/Inc"),
         "-I" + str(root / "Drivers/moteus_stm32"),
         str(root / "PCB_TESTS/host/qdd_check.c"),
         str(root / "Drivers/moteus_stm32/moteus_protocol.c"),

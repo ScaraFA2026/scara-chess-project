@@ -12,6 +12,7 @@ with tempfile.TemporaryDirectory(prefix="arm-qdd-check-") as output:
         "-fsanitize=address,undefined", "-fno-sanitize-recover=all", "-DARM_TEST_MODE=1",
         "-include", str(root / "ARM_TESTS/host/qdd_hal.h"),
         "-I" + str(root / "ARM_TESTS/include"),
+        "-I" + str(root / "Core/Inc"),
         "-I" + str(root / "Drivers/moteus_stm32"),
         str(root / "ARM_TESTS/host/check_qdd.c"),
         str(root / "Drivers/moteus_stm32/moteus_protocol.c"),
