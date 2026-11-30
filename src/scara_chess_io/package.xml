@@ -1,0 +1,13 @@
+<?xml version="1.0"?>
+<package format="3">
+  <name>scara_chess_io</name>
+  <version>0.1.0</version>
+  <description>Handshaked SocketCAN FD link between the game orchestrator and STM32.</description>
+  <maintainer email="nithin@todo.todo">nithin</maintainer>
+  <license>TODO: License declaration</license>
+  <buildtool_depend>ament_cmake</buildtool_depend>
+  <depend>rclcpp</depend>
+  <depend>scara_chess_interfaces</depend>
+  <test_depend>ament_cmake_gtest</test_depend>
+  <export><build_type>ament_cmake</build_type></export>
+</package>

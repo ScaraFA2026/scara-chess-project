@@ -1,0 +1,16 @@
+<?xml version="1.0"?>
+<package format="3">
+  <name>scara_chess_vision</name>
+  <version>0.1.0</version>
+  <description>RealSense board locking, height-corrected square crops and piece inference.</description>
+  <maintainer email="nithin@todo.todo">nithin</maintainer>
+  <license>TODO: License declaration</license>
+  <buildtool_depend>ament_cmake</buildtool_depend>
+  <exec_depend>rclpy</exec_depend>
+  <exec_depend>scara_chess_interfaces</exec_depend>
+  <exec_depend>python3-numpy</exec_depend>
+  <exec_depend>python3-opencv</exec_depend>
+  <exec_depend>v4l-utils</exec_depend>
+  <test_depend>ament_cmake_pytest</test_depend>
+  <export><build_type>ament_cmake</build_type></export>
+</package>

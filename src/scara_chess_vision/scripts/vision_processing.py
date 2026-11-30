@@ -1,0 +1,89 @@
+"""Rectify a locked D435 view and classify the 64 marker tops as one batch."""
+
+import json
+from pathlib import Path
+
+import cv2
+import numpy as np
+
+from chessboard_detection import detect_board, project, square_name
+from piece_height import load_calibration, plane_at_height
+
+CROP_SIZE = 96
+
+
+def lock_marker_plane(frame, calibration, square_mm, marker_mm):
+    matrix, _ = load_calibration(calibration, frame.shape[1], frame.shape[0])
+    surface = detect_board(frame)
+    if surface is None:
+        raise ValueError("Show the empty board and all 49 inner corners")
+    plane = plane_at_height(surface, matrix, square_mm, marker_mm)["homography"]
+    outer = project(plane, ((0, 0), (8, 0), (8, 8), (0, 8)))
+    if (not np.isfinite(outer).all() or (outer < 0).any()
+            or (outer[:, 0] >= frame.shape[1]).any()
+            or (outer[:, 1] >= frame.shape[0]).any()):
+        raise ValueError("Piece tops extend outside the camera view")
+    return plane
+
+
+def crop_batch(frame, marker_to_image):
+    # Warp the raw BGR image once, before drawing any labels or splitting it.
+    size = 8 * CROP_SIZE
+    transform = np.diag([CROP_SIZE, CROP_SIZE, 1.0]) @ np.linalg.inv(marker_to_image)
+    rectified = cv2.warpPerspective(frame, transform, (size, size), flags=cv2.INTER_LINEAR)
+    gray = cv2.cvtColor(rectified, cv2.COLOR_BGR2GRAY)
+    squares = gray.reshape(8, CROP_SIZE, 8, CROP_SIZE).transpose(0, 2, 1, 3)
+    return np.ascontiguousarray(squares.reshape(64, 1, CROP_SIZE, CROP_SIZE),
+                                dtype=np.float32) / 255.0
+
+
+def fen_placement(pieces, top_left):
+    if top_left not in ("a8", "a1", "h8", "h1"):
+        raise ValueError("Unknown camera orientation")
+    if len(pieces) != 64 or any(p not in tuple(".pnbrqkPNBRQK") for p in pieces):
+        raise ValueError("Expected 64 known square labels")
+    named = {square_name(i // 8, i % 8, top_left): p for i, p in enumerate(pieces)}
+    ranks = []
+    for rank in "87654321":
+        output, empty = "", 0
+        for file in "abcdefgh":
+            piece = named[file + rank]
+            if piece == ".":
+                empty += 1
+            else:
+                output += (str(empty) if empty else "") + piece
+                empty = 0
+        ranks.append(output + (str(empty) if empty else ""))
+    return "/".join(ranks)
+
+
+class PieceClassifier:
+    """An unset model blocks game setup. Export metadata fixes both heads' meanings."""
+
+    def __init__(self, manifest):
+        self.net = None
+        if not manifest:
+            return
+        path = Path(manifest)
+        data = json.loads(path.read_text())
+        self.labels = list(data["piece_classes"])
+        if len(self.labels) != 7 or set(self.labels) != set(".pnbrqk"):
+            raise ValueError("piece_classes must contain .pnbrqk in training class order")
+        self.positive = data["positive_team"]
+        if self.positive not in ("white", "black"):
+            raise ValueError("positive_team must be white or black")
+        self.outputs = [data["piece_logits"], data["team_logit"]]
+        self.net = cv2.dnn.readNetFromONNX(str(path.parent / data["model"]))
+
+    def classify(self, batch):
+        if self.net is None:
+            raise RuntimeError("CNN weights missing")
+        self.net.setInput(batch)
+        piece, team = self.net.forward(self.outputs)
+        if piece.shape != (64, 7) or team.size != 64:
+            raise ValueError("CNN must return 64x7 piece logits and 64 team logits")
+        if not (np.isfinite(piece).all() and np.isfinite(team).all()):
+            raise ValueError("CNN returned invalid logits")
+        white = (team.reshape(64) >= 0) == (self.positive == "white")
+        return [self.labels[i].upper() if w else self.labels[i]
+                for i, w in zip(piece.argmax(axis=1), white)]

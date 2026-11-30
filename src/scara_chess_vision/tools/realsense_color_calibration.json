@@ -1,0 +1,31 @@
+{
+  "source": "rs-enumerate-devices -c (factory RGB intrinsics)",
+  "serial_number": "261322073692",
+  "width": 640,
+  "height": 480,
+  "distortion_model": "inverse_brown_conrady",
+  "camera_matrix": [
+    [
+      608.291748046875,
+      0,
+      327.390289306641
+    ],
+    [
+      0,
+      608.015991210938,
+      257.765686035156
+    ],
+    [
+      0,
+      0,
+      1
+    ]
+  ],
+  "distortion_coefficients": [
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0
+  ]
+}

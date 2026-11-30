@@ -1,0 +1,57 @@
+from pathlib import Path
+
+import cv2
+import numpy as np
+import pytest
+
+from vision_processing import PieceClassifier, crop_batch, fen_placement, lock_marker_plane
+
+
+def test_camera_order_and_fen():
+    # Top-left H1, moving right reaches A1. The next camera row is rank 2.
+    pieces = ["."] * 64
+    pieces[0], pieces[7], pieces[8], pieces[63] = "R", "K", "P", "k"
+    assert fen_placement(pieces, "h1") == "k7/8/8/8/8/8/7P/K6R"
+    with pytest.raises(ValueError):
+        fen_placement(["."] * 63 + ["?"], "h1")
+
+
+def test_warp_and_full_square_crops():
+    board = np.repeat(np.repeat(np.arange(64, dtype=np.uint8).reshape(8, 8),
+                               96, axis=0), 96, axis=1)
+    frame = cv2.cvtColor(board, cv2.COLOR_GRAY2BGR)
+    batch = crop_batch(frame, np.diag([96., 96., 1.]))
+    assert batch.shape == (64, 1, 96, 96)
+    assert batch.dtype == np.float32
+    np.testing.assert_allclose(batch.mean(axis=(1, 2, 3)), np.arange(64) / 255, rtol=1e-6)
+
+
+def test_missing_weights_fail_and_both_trained_heads_are_mapped():
+    classifier = PieceClassifier("")
+    with pytest.raises(RuntimeError, match="CNN weights missing"):
+        classifier.classify(None)
+
+    class Net:
+        def setInput(self, batch):
+            assert batch.shape[0] == 64
+
+        def forward(self, outputs):
+            assert outputs == ["pieces", "team"]
+            logits = np.zeros((64, 7))
+            logits[:, 1] = 2
+            logits[0, 0] = 3
+            return logits, np.arange(64).reshape(-1, 1) - 32
+
+    classifier.net = Net()
+    classifier.labels = list(".pnbrqk")
+    classifier.outputs = ["pieces", "team"]
+    classifier.positive = "black"
+    labels = classifier.classify(np.empty((64, 1, 96, 96)))
+    assert labels[0] == "." and labels[1] == "P" and labels[32] == "p"
+
+
+def test_blank_frame_cannot_lock():
+    frame = np.zeros((480, 640, 3), dtype=np.uint8)
+    calibration = Path(__file__).resolve().parents[1] / "tools/realsense_color_calibration.json"
+    with pytest.raises(ValueError, match="empty board"):
+        lock_marker_plane(frame, calibration, 31.75, 63.0)

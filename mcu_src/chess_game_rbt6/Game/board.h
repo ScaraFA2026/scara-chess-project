@@ -1,0 +1,12 @@
+#pragma once
+#include <stdint.h>
+#include <stdbool.h>
+void board_init(void);
+void board_tick(void);
+bool board_pressed(void);
+int board_detents(void);
+bool board_receive(unsigned *id, uint8_t *data, unsigned *length);
+bool board_send(unsigned id, const uint8_t *data, unsigned length);
+uint32_t board_now(void);
+void board_display(const char *info, const char *state, unsigned elo,
+                   const uint8_t taken[10], uint16_t move, bool ack_late);

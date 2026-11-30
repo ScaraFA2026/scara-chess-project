@@ -1,0 +1,24 @@
+# STM32G474RBT6 chess firmware
+
+Build this PCB target from this directory on the Mac. The game image shares the HAL, moteus, OLED and TMC2240 drivers with the existing embedded project.
+
+```sh
+python3 build.py --cc /opt/ST/STM32CubeCLT_1.17.0/GNU-tools-for-STM32/bin/arm-none-eabi-gcc
+python3 host/check.py
+```
+
+The build writes `build/chess_game.hex`, `build/chess_game.bin` and `build/chess_game.elf`. The host checks simulate the game protocol, button and OLED states, both QDD controllers, the physical switches, and the step pulses. Building and testing do not flash the PCB.
+
+## Game controls
+
+Power-up leaves the arm stationary. OLED1 displays the connection or fault status. After the Jetson connects, the controller checks for both QDD100s. The Jetson locates the board and then enables setup. Place the pieces, set Stockfish Elo with the knob (1350 through 2850 in steps of 50), and press Button 1 on PB0. Use the same button after each white move. An invalid starting position or illegal white move leaves the button available for a corrected submission.
+
+OLED2 displays the turn, Elo, fullmove number, material score from White's perspective and counts of each captured piece type. The Jetson provides these counts. A missing event ACK appears on OLED1 after two seconds. The PCB resends the same event sequence until acknowledged. A fresh connection starts board setup again when the arm is idle. A reported QDD controller fault, a missing drive, or an interrupted physical move remains latched across reconnects. Correct the fault and reset the PCB before starting again.
+
+## Motion and communication
+
+The Jetson commands one or two ordered transfers per CAN FD frame on the shared 1 Mbit/s nominal, 5 Mbit/s data bus. The four game identifiers are 0x350–0x353. Moteus feedback uses FIFO0 and game traffic uses FIFO1. Arm movement starts after the move ACK is queued. DONE includes the original move sequence and follows release, Z lift, wrist unwind, joint rehoming and acknowledged QDD stops.
+
+Each pickup and placement uses joint revolutions relative to the two hall switches and lift depth in millimeters downward from Z home. Each placement adds wrist compensation supplied by the Jetson in signed CCW-positive degrees relative to its pickup orientation. The wrist establishes its zero at power-up. J0 is moteus ID 2 and J1 is ID 1. Both stepper drivers use SPI chip identification for initial detection. The wrist and lift use step counting and do not measure shaft following.
+
+Long moves have no elapsed-time limit. The row-sweep driver's individual CAN reply, hall-switch travel and loss-of-drive-command protections still run. A drive fault or a terminal Jetson fault during a move stops the arm, preserves the magnet state and suppresses the completion event. OLED1 retains the fault reason while showing any missing event ACK. The trajectory uses the row-sweep settings of 0.10 output revolutions/s, 0.10 revolutions/s² and 40 mm carry clearance. The board, capture-bin and promotion poses come from the Jetson.

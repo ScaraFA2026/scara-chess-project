@@ -1,0 +1,12 @@
+<?xml version="1.0"?>
+<package format="3">
+  <name>scara_chess_game</name><version>0.1.0</version>
+  <description>Chess game flow and calibrated robot move planning.</description>
+  <maintainer email="nithin@todo.todo">SCARA team</maintainer><license>Proprietary</license>
+  <buildtool_depend>ament_cmake</buildtool_depend>
+  <depend>rclcpp</depend><depend>ament_index_cpp</depend><depend>scara_chess_interfaces</depend>
+  <depend>yaml-cpp</depend>
+  <exec_depend>launch_ros</exec_depend><exec_depend>ament_index_python</exec_depend>
+  <exec_depend>scara_chess_io</exec_depend><exec_depend>scara_chess_rules</exec_depend><exec_depend>scara_chess_vision</exec_depend>
+  <export><build_type>ament_cmake</build_type></export>
+</package>

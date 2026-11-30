@@ -1,0 +1,13 @@
+<?xml version="1.0"?>
+<package format="3">
+  <name>scara_chess_rules</name>
+  <version>0.1.0</version>
+  <description>Camera move validation and Stockfish UCI play for the SCARA chess robot.</description>
+  <maintainer email="noreply@example.com">SCARA Chess Team</maintainer>
+  <license>MIT</license>
+  <buildtool_depend>ament_cmake</buildtool_depend>
+  <depend>rclcpp</depend>
+  <depend>scara_chess_interfaces</depend>
+  <exec_depend>stockfish</exec_depend>
+  <export><build_type>ament_cmake</build_type></export>
+</package>
