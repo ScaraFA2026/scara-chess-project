@@ -14,7 +14,7 @@ from rclpy.node import Node
 from scara_chess_interfaces.msg import Observation, VisionRequest
 
 from camera_preview import find_rgb_device
-from vision_processing import PieceClassifier, crop_batch, fen_placement, lock_marker_plane
+from vision_processing import BoardNotVisible, PieceClassifier, crop_batch, fen_placement, lock_marker_plane
 
 
 class VisionNode(Node):
@@ -76,6 +76,9 @@ class VisionNode(Node):
                 if self.classifier is None:
                     self.classifier = PieceClassifier(self.value("model_manifest"))
                 response.placement = fen_placement(self.classifier.classify(batch), self.value("top_left"))
+        except BoardNotVisible as error:
+            response.retryable_lock = True
+            response.error = str(error)
         except Exception as error:
             # Every request must return its own id, including camera/ONNX backend errors.
             response.error = str(error)

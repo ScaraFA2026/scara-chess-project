@@ -21,7 +21,7 @@ namespace msg = scara_chess_interfaces::msg;
 namespace {
 enum Command : uint8_t { Connect=1, BoardLocked, UserTurn, Illegal, BadSetup, Move, GameOver, Fault, Metrics };
 enum Event : uint8_t { Setup=1, EndTurn, Done, DeviceFault };
-enum class Phase { Starting, Locking, SetupButton, SetupCapture, SetupCheck, WhiteButton,
+enum class Phase { Starting, Locking, WaitForBoard, SetupButton, SetupCapture, SetupCheck, WhiteButton,
                    WhiteCapture, WhiteCheck, Thinking, Motion, Verify, Finished, Stopped };
 uint16_t u16(const std::vector<uint8_t> &v) {
   return static_cast<uint16_t>(v.at(0) | (v.at(1) << 8));
@@ -40,6 +40,7 @@ class Orchestrator : public rclcpp::Node {
   Pub<msg::EngineRequest> engine_;
   std::vector<rclcpp::SubscriptionBase::SharedPtr> subs_;
   rclcpp::TimerBase::SharedPtr startup_;
+  std::chrono::steady_clock::time_point next_lock_attempt_;
   std::unique_ptr<scara::Calibration> calibration_;
   std::string calibration_error_;
   uint32_t request_id_ = 0;
@@ -124,6 +125,12 @@ class Orchestrator : public rclcpp::Node {
     if (o.id!=request_id_) return;
     if (phase_!=Phase::Locking && phase_!=Phase::SetupCapture &&
         phase_!=Phase::WhiteCapture && phase_!=Phase::Verify) return;
+    if (phase_==Phase::Locking && o.retryable_lock) {
+      RCLCPP_INFO_THROTTLE(get_logger(), *get_clock(), 5000, "Waiting for board: %s", o.error.c_str());
+      phase_=Phase::WaitForBoard;
+      next_lock_attempt_=std::chrono::steady_clock::now()+1s;
+      return;
+    }
     if (!o.error.empty()) { stop(6,o.error); return; }
     if (phase_==Phase::Locking) {
       phase_=Phase::SetupButton; send(BoardLocked,{}); return;
@@ -221,6 +228,10 @@ public:
     listen<msg::RulesResult>("chess/rules/result",&Orchestrator::rules_result);
     listen<msg::EngineResult>("chess/engine/result",&Orchestrator::engine_result);
     startup_=create_wall_timer(500ms,[this](){
+      if (phase_==Phase::WaitForBoard && std::chrono::steady_clock::now()>=next_lock_attempt_) {
+        capture(Phase::Locking);
+        return;
+      }
       if (phase_!=Phase::Starting || pending_) return;
       if (!command_->get_subscription_count() || !vision_->get_subscription_count() ||
           !engine_->get_subscription_count() || !rules_->get_subscription_count() ||

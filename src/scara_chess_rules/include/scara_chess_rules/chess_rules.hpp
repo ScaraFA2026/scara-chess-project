@@ -51,12 +51,26 @@ inline std::optional<chess::Move> white_move(const chess::Board& board,
 
 enum Outcome : uint8_t { ongoing, white_win, black_win, draw };
 
+// Underpromotion can leave three or more bishops on the same square color.
+// The upstream material check covers positions with at most four pieces.
+inline bool insufficient_material(const chess::Board& board) {
+    if (board.isInsufficientMaterial()) return true;
+    auto bishops = board.pieces(chess::PieceType::BISHOP);
+    if (bishops.count() < 3 || board.occ() != (board.pieces(chess::PieceType::KING) | bishops))
+        return false;
+    const chess::Square first = bishops.pop();
+    while (bishops) {
+        if (!chess::Square::same_color(first, bishops.pop())) return false;
+    }
+    return true;
+}
+
 inline Outcome outcome(const chess::Board& board) {
     if (!chess::movegen::anylegalmoves(board)) {
         if (!board.inCheck()) return draw;
         return board.sideToMove() == chess::Color::WHITE ? black_win : white_win;
     }
-    if (board.isInsufficientMaterial() || board.isRepetition(4) || board.halfMoveClock() >= 150)
+    if (insufficient_material(board) || board.isRepetition(4) || board.halfMoveClock() >= 150)
         return draw;
     return ongoing;
 }

@@ -1,0 +1,15 @@
+{
+  "model": "marker_model.onnx",
+  "piece_logits": "pieces",
+  "team_logit": "team",
+  "piece_classes": [
+    ".",
+    "p",
+    "n",
+    "b",
+    "r",
+    "q",
+    "k"
+  ],
+  "positive_team": "white"
+}

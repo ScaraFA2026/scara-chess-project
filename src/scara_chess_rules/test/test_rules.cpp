@@ -50,6 +50,14 @@ int main(int argc, char** argv) {
               "Black mating move unrecognized");
         check(rules::outcome(chess::Board("7k/5Q2/6K1/8/8/8/8/8 b - - 0 1")) == rules::draw,
               "Stalemate unrecognized");
+        check(rules::outcome(chess::Board("7k/8/8/8/8/4B3/3B4/K1B5 w - - 0 1")) == rules::draw,
+              "Three same-color bishops should draw");
+        check(rules::outcome(chess::Board("7k/8/8/8/8/4b3/3B4/K1B5 w - - 0 1")) == rules::draw,
+              "Same-color bishops belonging to different players should draw");
+        check(rules::outcome(chess::Board("7k/8/8/8/8/5B2/3B4/K1B5 w - - 0 1")) == rules::ongoing,
+              "Bishops on both colors can mate");
+        check(rules::outcome(chess::Board("7k/8/8/8/p7/4b3/3B4/K1B5 w - - 0 1")) == rules::ongoing,
+              "An additional pawn allows the game to continue");
         std::vector<std::string> history;
         for (int i=0; i<4; ++i) {
             history.insert(history.end(), {"g1f3","g8f6","f3g1","f6g8"});

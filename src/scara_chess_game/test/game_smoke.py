@@ -125,7 +125,13 @@ def scenario(config, config_path, mismatched_final):
         probe.ack.publish(PcbMessage(seq=(connect.seq + 1) % 65536, opcode=CONNECT, data=[0]))
         probe.quiet('chess/vision/request')
         probe.accept(connect)
-        probe.capture('', lock=True)
+        initial_lock = probe.take('chess/vision/request')
+        require(initial_lock.lock, 'Expected empty-board lock')
+        probe.vision.publish(Observation(id=initial_lock.id, retryable_lock=True,
+                                         error='Show the empty board and all 49 inner corners'))
+        probe.quiet('chess/pcb/command', 'chess/vision/request')
+        retry_id = probe.capture('', lock=True)
+        require(retry_id != initial_lock.id, 'Lock retry reused the failed frame ID')
         probe.command(BOARD_LOCKED)
         probe.button(SETUP, struct.pack('<H', ELO))
         probe.capture(E4)  # Legal position, but not the starting arrangement.

@@ -12,17 +12,22 @@ from piece_height import load_calibration, plane_at_height
 CROP_SIZE = 96
 
 
+class BoardNotVisible(ValueError):
+    """Another view may reveal the empty playing area during board lock."""
+
+
 def lock_marker_plane(frame, calibration, square_mm, marker_mm):
     matrix, _ = load_calibration(calibration, frame.shape[1], frame.shape[0])
     surface = detect_board(frame)
     if surface is None:
-        raise ValueError("Show the empty board and all 49 inner corners")
+        raise BoardNotVisible("Show the empty board and all 49 inner corners")
     plane = plane_at_height(surface, matrix, square_mm, marker_mm)["homography"]
     outer = project(plane, ((0, 0), (8, 0), (8, 8), (0, 8)))
-    if (not np.isfinite(outer).all() or (outer < 0).any()
-            or (outer[:, 0] >= frame.shape[1]).any()
+    if not np.isfinite(outer).all():
+        raise ValueError("Invalid projection from camera calibration")
+    if ((outer < 0).any() or (outer[:, 0] >= frame.shape[1]).any()
             or (outer[:, 1] >= frame.shape[0]).any()):
-        raise ValueError("Piece tops extend outside the camera view")
+        raise BoardNotVisible("Piece tops extend outside the camera view")
     return plane
 
 

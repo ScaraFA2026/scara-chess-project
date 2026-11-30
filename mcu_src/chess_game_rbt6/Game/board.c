@@ -102,7 +102,7 @@ void board_display(const char *info, const char *state, unsigned elo,
     oled_clear(&screens,OLED_2);
     oled_text(&screens,OLED_2,0,0,state);
     for (unsigned i=0; i<5; ++i) material += ((int)taken[i+5]-taken[i])*(int)points[i];
-    snprintf(line,sizeof line,"Elo %u   Move %u   White score %+d",elo,move,material);
+    snprintf(line,sizeof line,"Elo %u Move %u White capture score %+d",elo,move,material);
     oled_text(&screens,OLED_2,0,15,line);
     for (unsigned side=0; side<2; ++side) {
         const uint8_t *p = taken + side*5;

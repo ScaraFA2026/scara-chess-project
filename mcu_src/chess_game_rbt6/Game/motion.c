@@ -204,8 +204,8 @@ static void advance(uint32_t now)
         if (!axes_z_busy()) { magnet(true); enter(GRIP); }
         break;
     case GRIP:
-        if (elapsed >= ARM_MAGNET_DWELL_MS)
-            depth(LIFT, fmaxf(0, fminf(t->pick.depth, t->place.depth) - ARM_LIFT_MM));
+        /* Raise the held piece to calibrated Z zero before crossing occupied squares. */
+        if (elapsed >= ARM_MAGNET_DWELL_MS) depth(LIFT, 0.0f);
         break;
     case LIFT:
         if (!axes_z_busy()) travel(TO_PLACE, t->place, t->rotation);

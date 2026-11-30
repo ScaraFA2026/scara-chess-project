@@ -4,7 +4,7 @@ import cv2
 import numpy as np
 import pytest
 
-from vision_processing import PieceClassifier, crop_batch, fen_placement, lock_marker_plane
+from vision_processing import BoardNotVisible, PieceClassifier, crop_batch, fen_placement, lock_marker_plane
 
 
 def test_camera_order_and_fen():
@@ -53,5 +53,5 @@ def test_missing_weights_fail_and_both_trained_heads_are_mapped():
 def test_blank_frame_cannot_lock():
     frame = np.zeros((480, 640, 3), dtype=np.uint8)
     calibration = Path(__file__).resolve().parents[1] / "tools/realsense_color_calibration.json"
-    with pytest.raises(ValueError, match="empty board"):
+    with pytest.raises(BoardNotVisible, match="empty board"):
         lock_marker_plane(frame, calibration, 31.75, 63.0)

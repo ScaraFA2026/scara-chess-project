@@ -3,11 +3,21 @@ An accurate mobile manipulator that plays chess.
 
 The player moves White. The Jetson Orin Nano observes the board and chooses Black's moves. The STM32G474RBT6 drives the arm and both displays.
 
+## Physical game readiness
+
+As of November 30, 2026, the printed pieces and their trained classifier are still in preparation. A physical game remains outstanding. Use this list when checking whether the project is finished.
+
+- [ ] Finish printing the pieces and supply the team's trained ONNX model with its class order and side mapping. Verify recognition with the actual pieces on the D435.
+- [ ] Measure and enter the six piece contact depths from Z home.
+- [ ] Measure the 20 shared tray poses in order.
+- [ ] Count the available Black promotion reserves, including whether a spare queen exists, and measure the pickup poses for the pieces actually on hand.
+- [ ] Flash the integrated RBT6 image, check clearance carrying the tallest piece across the occupied board, and observe a physical game through setup, White's move, Black's reply and board verification. Exercise physical capture and promotion with the final fixtures.
+
 ## Game configuration
 
 The Jetson [arm configuration](src/scara_chess_game/config/arm.yaml) contains the November 30 rotated-board calibration for all 64 squares. J0 and J1 are output revolutions relative to the physical home reference. Set the following values before playing.
 
-- Enter a downward Z contact depth in millimeters for each piece type. The pawn bench test used 117.5 mm. All six game values are open for tuning.
+- Under `depth_mm`, enter downward Z contact depths in millimeters for pawn (`p`), knight (`n`), bishop (`b`), rook (`r`), queen (`q`) and king (`k`). The pawn bench test used 117.5 mm. All six game values are open for tuning.
 - Measure the 20 tray positions in drop order and enter each as `[j0_rev, j1_rev, depth_mm]`. Captured White pieces and Black pawns removed for promotion share this tray. The human removes captured Black pieces.
 - Enter Black's queen, rook, bishop and knight reserve positions in pickup order. Reset the tray and replenish the reserves when starting a new game.
 - Supply the trained model and its class mapping using the [vision manifest](src/scara_chess_vision/README.md). The camera must stay fixed after the empty-board lock. The current mount uses H1 in the upper left.
@@ -36,6 +46,24 @@ To apply local tuning without rebuilding, pass `arm_config:=/absolute/path/to/ar
 
 The orchestrator saves a camera-confirmed baseline before enabling White. The rules node compares the next observation against legal successors of the committed position. Stockfish receives the full UCI history. After Black moves, the Jetson verifies the observed position and updates the turn, captured-piece counts and move number. A mismatch stops the game for inspection. A fresh launch starts a new game from the initial arrangement.
 
+## Follow one physical game
+
+| At the board | Expected behavior |
+| --- | --- |
+| Launch with the D435 fixed above the empty board. | OLED1 reports the Jetson connection. The camera retries while it needs a clear view of all 49 inside corners. OLED1 then invites you to place the pieces. |
+| Place the standard starting position, choose Elo and press Button 1. | A valid arrangement enables White. A misplaced or missing piece leaves setup open for a corrected submission. |
+| Make a complete White move, remove any captured Black piece and press Button 1. | The legal-move node replays the history, generates legal successors and compares the entire observed board. On rejection, correct the board to one legal move from the previous position and press again. |
+| Leave the board available to Black. | Stockfish chooses a move. The arm homes, picks, lifts, transfers, releases and returns home. For a capture it clears the captured piece first. The Jetson waits for the matching DONE, then requests a new picture. |
+| Read OLED2. | A verified position enables the next White turn or shows the game result. A board mismatch stops play and appears on OLED1. |
+
+The [Jetson game controller](src/scara_chess_game/src/orchestrator.cpp), [PCB game controller](mcu_src/chess_game_rbt6/Game/game.c) and [arm motion sequence](mcu_src/chess_game_rbt6/Game/motion.c) each own a different part of this loop. White's camera-to-move matching is implemented in the [rules adapter](src/scara_chess_rules/include/scara_chess_rules/chess_rules.hpp) using the [vendored chess-library](src/scara_chess_rules/third_party/chess-library).
+
+For the first hardware session, build and program the RBT6 image from the Mac while the actuators are unpowered. In STM32CubeProgrammer, connect the board over ST-LINK/SWD, select the generated Intel HEX and enable verification. On the Jetson, close any camera preview, bring up CAN and check `ip -details link show can0` for FD operation and the two configured bitrates. Check that the gripper carrying the tallest piece clears the occupied board and frame before running a loaded transfer.
+
+For commissioning, first verify the empty-board lock and the rejection of a starting position with one pawn missing. Replace the pawn and confirm White's turn. Then check a non-capture through grip, release, home, camera verification and the return to White. Check that an actual capture clears the destination into tray position 1 before Black places its piece. Verify promotion reserve pickup and pawn disposal with the measured poses before relying on them in a game.
+
+To follow a turn from a second sourced Jetson terminal, run `ros2 topic echo /chess/pcb/event` for button and completion events, `ros2 topic echo /chess/rules/result` for the recognized White move, or `ros2 topic echo /chess/engine/result` for Stockfish's reply and expected position. The launch terminal shows the detailed cause of a calibration, camera or motion-verification fault. On a terminal fault, inspect the physical board, gripper and tray before resetting for a fresh game.
+
 ## CAN-FD game protocol
 
 Use standard identifiers with bit-rate switching. The frame header is `[2, opcode, sequence_lo, sequence_hi]`. The command and event sequence spaces are independent. Both directions echo the header and append a status byte for an ACK. Status codes are 0 accepted, 1 busy, 2 invalid and 3 fault. A command ACK is due in two seconds. An accepted MOVE waits separately for DONE with no move-duration deadline.
@@ -58,6 +86,12 @@ colcon test --packages-select scara_chess_rules scara_chess_game scara_chess_io 
 colcon test-result --verbose
 python3 src/scara_chess_game/test/game_smoke.py
 python3 src/scara_chess_io/test/check_virtual_bus.py
+python3 src/scara_chess_game/test/full_game.py
+python3 src/scara_chess_game/test/full_game.py --specials
 ```
 
 The smoke test runs the real orchestrator, legal-move node and Stockfish with simulated PCB events and camera observations. It checks setup and illegal-move retries, the packed motion command, ACK and DONE ordering, board verification and the next White turn. The firmware's host simulations run separately on the Mac.
+
+The full-game test compiles the STM32 game and motion code for the Jetson CPU and connects it to the ROS nodes through a private virtual CAN-FD interface. A second Stockfish process plays White. Simulated magnet edges pick pieces off squares and put them on destination squares or tray slots. The vision node locks a rendered board, crops its squares and runs a small deterministic ONNX test model. The test reports completed turns and transfers when the firmware displays a game result. Its model and poses live exclusively in the test fixture. For the physical game, supply the team's trained model and measured poses.
+
+The `--specials` run constrains the moves to a legal sequence that includes Black castling, en passant and a capture-promotion. It checks where every picked piece goes. On a capture-promotion, the first transfer moves the captured White piece into the next tray slot, the second moves the Black pawn into the following slot, and the third picks the promoted piece from its reserve and places it on the promotion square.
