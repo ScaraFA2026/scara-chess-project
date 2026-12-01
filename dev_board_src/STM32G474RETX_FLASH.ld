@@ -1,0 +1,1 @@
+../mcu_src/scara_chess_embedded/STM32G474RETX_FLASH.ld

@@ -11,7 +11,7 @@ As of December 1, 2026, the printed pieces and their trained classifier are stil
 - [ ] Confirm physical pickup and release for all six provisional piece depths.
 - [x] Configure T2–T23 to use the carried piece’s board contact depth.
 - [x] Reserve T1 for Black’s spare queen and T24 for White’s spare queen.
-- [ ] Flash the integrated RBT6 image, check clearance carrying the tallest piece across the occupied board, and observe a physical game through setup, White's move, Black's reply and board verification. Exercise physical capture and promotion with the final fixtures.
+- [ ] Flash the integrated image for the installed controller, check clearance carrying the tallest piece across the occupied board, and observe a physical game through setup, White's move, Black's reply and board verification. Exercise physical capture and promotion with the final fixtures.
 
 ## Game configuration
 
@@ -37,7 +37,14 @@ colcon build --packages-up-to scara_chess_game
 source install/setup.bash
 ```
 
-Build the [RBT6 game firmware](mcu_src/chess_game_rbt6/README.md) on the Mac. The integrated image is `mcu_src/chess_game_rbt6/build/chess_game.hex`. For a physical game, the PCB must be running this image. The following commands bring up a down CAN interface at 1 Mbit/s nominal and 5 Mbit/s data, then launch all five nodes.
+Build and flash the firmware for the controller installed on the robot.
+
+| Flash target | Build from the repository root | Game image |
+| --- | --- | --- |
+| [PCB (STM32G474RBT6)](mcu_src/chess_game_rbt6/README.md) | `python3 mcu_src/chess_game_rbt6/build.py` | `mcu_src/chess_game_rbt6/build/chess_game.hex` |
+| [Dev board (NUCLEO-G474RE)](dev_board_src/README.md) | `python3 dev_board_src/build.py` | `dev_board_src/build/chess_game_nucleo_g474re.hex` |
+
+The following commands bring up a down CAN interface at 1 Mbit/s nominal and 5 Mbit/s data, then launch all five nodes.
 
 ```bash
 sudo ip link set can0 up type can bitrate 1000000 dbitrate 5000000 fd on
@@ -60,7 +67,7 @@ The orchestrator saves a camera-confirmed baseline before enabling White. The ru
 
 The [Jetson game controller](src/scara_chess_game/src/orchestrator.cpp), [PCB game controller](mcu_src/chess_game_rbt6/Game/game.c) and [arm motion sequence](mcu_src/chess_game_rbt6/Game/motion.c) each own a different part of this loop. White's camera-to-move matching is implemented in the [rules adapter](src/scara_chess_rules/include/scara_chess_rules/chess_rules.hpp) using the [vendored chess-library](src/scara_chess_rules/third_party/chess-library).
 
-For the first hardware session, build and program the RBT6 image from the Mac while the actuators are unpowered. In STM32CubeProgrammer, connect the board over ST-LINK/SWD, select the generated Intel HEX and enable verification. On the Jetson, close any camera preview, bring up CAN and check `ip -details link show can0` for FD operation and the two configured bitrates. Check that the gripper carrying the tallest piece clears the occupied board and frame before running a loaded transfer.
+For the first hardware session, build and program the selected controller image from the Mac while the actuators are unpowered. In STM32CubeProgrammer, connect the board over ST-LINK/SWD, select the generated Intel HEX and enable verification. On the Jetson, close any camera preview, bring up CAN and check `ip -details link show can0` for FD operation and the two configured bitrates. Check that the gripper carrying the tallest piece clears the occupied board and frame before running a loaded transfer.
 
 For commissioning, first verify the empty-board lock and the rejection of a starting position with one pawn missing. Replace the pawn and confirm White's turn. Then check a non-capture through grip, release, home, camera verification and the return to White. Check that an actual capture clears the destination into tray position 1 before Black places its piece. Verify promotion reserve pickup and pawn disposal with the measured poses before relying on them in a game.
 
