@@ -67,14 +67,15 @@ squares:
   h8: [0.10558624267578126, 0.04640533447265625]
 
 # Provisional absolute contact depths in mm downward from Z home.
-depth_mm: {p: 112, r: 110, n: 107, b: 102, q: 104, k: 96}
+depth_mm: {p: 112, r: 110, n: 107, b: 96, q: 104, k: 102}
 
 # Session 20261201T080111Z-7e7982f4. Joints are already relative to home.
 # The final field 'piece' uses the board contact depth for the piece carried.
 queen_positions:
   T1: &T1 [0.06022613525390624, 0.025202331542968755, piece]
-  T2: &T2 [0.05972686767578125, -0.018262023925781252, piece]
+  T24: [0.22760284423828125, -0.2040130615234375, piece]  # White player picks up by hand
 drop_slots:
+  - [0.05972686767578125, -0.018262023925781252, piece]  # T2
   - [0.057706604003906245, 0.004725646972656247, piece]  # T3
   - [0.08342041015625, 0.009379882812499997, piece]  # T4
   - [0.08141723632812499, -0.011121520996093752, piece]  # T5
@@ -96,10 +97,6 @@ drop_slots:
   - [0.19636871337890627, -0.15740692138671875, piece]  # T21
   - [0.221710205078125, -0.15077178955078124, piece]  # T22
   - [0.22171600341796877, -0.17321746826171877, piece]  # T23
-  - [0.22760284423828125, -0.2040130615234375, piece]  # T24
-# Set q to [*T1] or [*T1, *T2] for the physical queens loaded at setup.
+# The arm plays Black. After T1 is used, a promoting Black pawn plays as a queen.
 promotion_reserves:
-  q: [*T1, *T2]
-  r: [null]
-  b: [null]
-  n: [null]
+  q: [*T1]

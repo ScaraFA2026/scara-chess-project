@@ -13,7 +13,7 @@ template<class F> void rejects(F f) {
 void capture_box_checks(const YAML::Node &game_config) {
   const Calibration game(game_config);
   const auto slots=game_config["drop_slots"];
-  check(slots.size()==22,"production tray needs T3 through T24");
+  check(slots.size()==22,"production tray needs T2 through T23");
   for (size_t i=0; i<slots.size(); ++i) {
     Inventory stock;
     stock.used_drop=i;
@@ -29,17 +29,19 @@ void capture_box_checks(const YAML::Node &game_config) {
   }
 
   const Board quiet{{"a2",'p'}};
-  Inventory inventory;
-  for (const char *name : {"T1","T2"}) {
-    const auto plan=game.plan(quiet,"a2a1q","","","",inventory);
-    const auto &pickup=plan.transfers.at(1);
-    const auto slot=game_config["queen_positions"][name];
-    check(pickup[0]==slot[0].as<float>() && pickup[1]==slot[1].as<float>() &&
-          pickup[2]==game_config["depth_mm"]["q"].as<float>(), "queen reserve order and depth");
-    inventory=plan.after;
+  const auto first=game.plan(quiet,"a2a1q","","","",{});
+  const auto &pickup=first.transfers.at(1);
+  const auto black=game_config["queen_positions"]["T1"];
+  const auto white=game_config["queen_positions"]["T24"];
+  check(pickup[0]==black[0].as<float>() && pickup[1]==black[1].as<float>() &&
+        pickup[2]==game_config["depth_mm"]["q"].as<float>(), "Black queen must come from T1");
+  for (const auto &drop : slots) {
+    for (const auto &reserve : {black, white})
+      check(drop[0].as<float>()!=reserve[0].as<float>() || drop[1].as<float>()!=reserve[1].as<float>(),
+            "cannot drop captures on a promotion reserve");
   }
-  const auto third=game.plan(quiet,"a2a1q","","","",inventory);
-  check(third.transfers.size()==1 && third.after.proxy_queens.count("a1"),"third promotion uses a pawn");
+  const auto second=game.plan(quiet,"a2a1q","","","",first.after);
+  check(second.transfers.size()==1 && second.after.proxy_queens.count("a1"),"second promotion uses a pawn");
   auto config=YAML::Clone(game_config);
   config["promotion_reserves"]["q"]=YAML::Load("[[0.1, 0.1, null]]");
   const Board promotion{{"a2",'p'},{"b1",'R'}};

@@ -44,7 +44,9 @@ private:
                 const auto time = get_parameter("movetime_ms").as_int();
                 if (time < 1 || time > 60000) throw std::invalid_argument("movetime_ms must be 1..60000");
                 rules::Stockfish engine(get_parameter("engine_path").as_string());
-                const auto uci = engine.bestmove(request.history, request.elo, static_cast<int>(time));
+                std::vector<std::string> candidates;
+                for (auto move : rules::game_moves(board)) candidates.push_back(chess::uci::moveToUci(move));
+                const auto uci = engine.bestmove(request.history, request.elo, static_cast<int>(time), candidates);
                 const auto move = rules::describe(board, rules::legal_uci(board, uci));
                 answer.uci = move.uci;
                 answer.fen = move.fen;

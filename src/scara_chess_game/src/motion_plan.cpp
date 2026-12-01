@@ -117,10 +117,11 @@ Plan Calibration::plan(const Board &before, const std::string &uci, const std::s
   if (uci.size()==5) {
     if (mover!='p') throw std::invalid_argument("expected a black pawn to promote");
     const char type = uci.back();
+    if (type!='q') throw std::invalid_argument("only queen promotion is supported");
     const auto reserves = config_["promotion_reserves"][std::string(1,type)];
     const auto used = inventory.used_reserve.find(type);
     const size_t index = used==inventory.used_reserve.end() ? 0 : used->second;
-    if (type=='q' && reserves.IsSequence() && index==reserves.size()) {
+    if (reserves.IsSequence() && index==reserves.size()) {
       move_on_board('p');
       result.after.proxy_queens.insert(to);
     } else {

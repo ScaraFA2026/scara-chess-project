@@ -54,7 +54,8 @@ public:
         while (waitpid(pid_, nullptr, 0) < 0 && errno == EINTR) {}
     }
 
-    std::string bestmove(const std::vector<std::string>& history, int elo, int movetime_ms) {
+    std::string bestmove(const std::vector<std::string>& history, int elo, int movetime_ms,
+                         const std::vector<std::string>& search_moves) {
         send_line("uci");
         int minimum = -1, maximum = -1;
         bool limit_strength = false;
@@ -85,7 +86,9 @@ public:
         if (!history.empty()) position += " moves";
         for (const auto& move : history) position += " " + move;
         send_line(position);
-        send_line("go movetime " + std::to_string(movetime_ms));
+        std::string go = "go movetime " + std::to_string(movetime_ms) + " searchmoves";
+        for (const auto& move : search_moves) go += " " + move;
+        send_line(go);
         deadline = Clock::now() + std::chrono::milliseconds(movetime_ms) + std::chrono::seconds(15);
         for (;;) {
             const std::string reply = line(deadline);

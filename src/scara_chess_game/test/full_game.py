@@ -189,7 +189,7 @@ class Game:
             ('b7', 'b5', 'p'), ('b5', 'b4', 'p'),
             ('a4', 'tray0', 'P'), ('b4', 'a3', 'p'),  # Black captures en passant.
             ('a3', 'a2', 'p'),
-            ('b1', 'tray1', 'N'), ('a2', 'tray2', 'p'), ('reserven0', 'b1', 'n'),
+            ('b1', 'tray1', 'N'), ('a2', 'tray2', 'p'), ('reserveq0', 'b1', 'q'),
         ]
         check(self.table.records == expected, f'Wrong magnet transfers: {self.table.records}')
         check(self.move_sizes == [28, 28, 28, 56, 28, 28, 56, 28, 56, 28],
@@ -197,14 +197,11 @@ class Game:
         pieces = self.table.pieces
         check([pieces.get(f'tray{i}') for i in range(20)] == ['P', 'N', 'p'] + [None] * 17,
               'Incorrect linear tray inventory')
-        for kind in 'qrbn':
-            for index in range(8):
-                expected_piece = None if (kind, index) == ('n', 0) else kind
-                check(pieces.get(f'reserve{kind}{index}') == expected_piece, 'Incorrect reserve inventory')
-        check(self.table.placement() == 'rnbq1rk1/p1ppppbp/5np1/8/3P3N/6PP/1PP1PPB1/RnBQ1RK1',
-              'Incorrect physical board after knight underpromotion')
+        check('reserveq0' not in pieces, 'Black queen reserve should be empty')
+        check(self.table.placement() == 'rnbq1rk1/p1ppppbp/5np1/8/3P3N/6PP/1PP1PPB1/RqBQ1RK1',
+              'Incorrect physical board after queen promotion')
         print('Scripted special moves passed: 9 camera-verified Black replies, 13 magnet transfers, '
-              'castling, en passant, capture-underpromotion in 2 batches, trays P/N/p, White to move.',
+              'castling, en passant, capture-promotion in 2 batches, trays P/N/p, White to move.',
               flush=True)
 
     def verify_proxy(self):
@@ -349,6 +346,8 @@ class Game:
                         self.table.pieces['e7'], self.table.pieces['e2'] = 'p', 'P'
                     check(len(self.history)%2 == 0, 'White turn before Black result')
                     uci = self.line[len(self.history)] if self.line else self.white.choose(self.history)
+                    if len(uci) == 5:
+                        uci = uci[:4] + 'q'
                     self.table.white_move(uci)
                     self.proxy_queens.discard(uci[2:4])
                     self.history.append(uci)
@@ -361,8 +360,7 @@ def run_in_namespace(binary, scenario):
     config = yaml.safe_load((ROOT/'src/scara_chess_game/config/arm.yaml').read_text())
     config['depth_mm'] = {p: 100+i for i,p in enumerate('pnbrqk')}
     config['drop_slots'] = [[0.045, 0.01*i, 100] for i in range(20)]
-    config['promotion_reserves'] = {
-        p: [[0.06+0.005*i, 0.01*j, 101] for j in range(8)] for i,p in enumerate('qrbn')}
+    config['promotion_reserves'] = {'q': [[0.06, 0.0, 101]]}
     if scenario == 'proxy':
         config['promotion_reserves']['q'] = []
     with tempfile.TemporaryDirectory() as tmp, ExitStack() as stack:
@@ -402,7 +400,7 @@ if __name__ == '__main__':
     parser.add_argument('--inside', metavar='VIRTUAL_PCB', help=argparse.SUPPRESS)
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument('--specials', dest='scenario', action='store_const', const='specials',
-                       help='Verify Black castling, en passant and a physical reserve underpromotion')
+                       help='Verify Black castling, en passant and a physical queen promotion')
     modes.add_argument('--proxy', dest='scenario', action='store_const', const='proxy',
                        help='Verify a pawn-shaped queen with no spare, including movement and capture')
     args = parser.parse_args()

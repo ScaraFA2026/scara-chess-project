@@ -48,12 +48,21 @@ inline std::string physical_placement(const chess::Board& board, chess::Bitboard
     return result;
 }
 
+// The physical game supports queen promotion for both colors.
+inline chess::Movelist game_moves(const chess::Board& board) {
+    chess::Movelist legal, playable;
+    chess::movegen::legalmoves(legal, board);
+    for (auto move : legal) {
+        if (move.typeOf() != chess::Move::PROMOTION || move.promotionType() == chess::PieceType::QUEEN)
+            playable.add(move);
+    }
+    return playable;
+}
+
 // History always starts from the orthodox initial position. Never infer castling,
 // en passant, move counters, or the side to play from a camera observation.
 inline chess::Move legal_uci(const chess::Board& board, const std::string& uci) {
-    chess::Movelist moves;
-    chess::movegen::legalmoves(moves, board);
-    for (auto move : moves) {
+    for (auto move : game_moves(board)) {
         if (chess::uci::moveToUci(move) == uci) return move;
     }
     throw std::invalid_argument("Illegal UCI move: " + uci);
@@ -75,10 +84,8 @@ inline std::optional<chess::Move> white_move(const chess::Board& board,
     const auto proxies = proxy_queen_squares(board, black_proxy_queens);
     if (board.sideToMove() != chess::Color::WHITE || before != physical_placement(board, proxies)) return {};
     chess::Board candidate = board;
-    chess::Movelist moves;
     std::optional<chess::Move> match;
-    chess::movegen::legalmoves(moves, board);
-    for (auto move : moves) {
+    for (auto move : game_moves(board)) {
         candidate.makeMove<true>(move);
         if (physical_placement(candidate, proxies) == after) {
             if (match) return {};

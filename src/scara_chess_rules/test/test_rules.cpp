@@ -58,8 +58,13 @@ int main(int argc, char** argv) {
         recognize("4k3/8/8/8/3p4/2P5/8/4K3 w - - 0 1", "c3d4");
         recognize("4k3/8/8/3pP3/8/8/8/4K3 w - d6 0 2", "e5d6");
         recognize("4k3/8/8/8/8/8/8/R3K2R w KQ - 0 1", "e1c1");
-        for (char piece : std::string("qrbn"))
-            recognize("1r2k3/P7/8/8/8/8/8/4K3 w - - 0 1", std::string("a7b8") + piece);
+        recognize("1r2k3/P7/8/8/8/8/8/4K3 w - - 0 1", "a7b8q");
+        const chess::Board promotion("1r2k3/P7/8/8/8/8/8/4K3 w - - 0 1");
+        for (char piece : std::string("RBN")) {
+            const auto observed = std::string("1") + piece + "2k3/8/8/8/8/8/8/4K3";
+            check(!rules::white_move(promotion, rules::placement(promotion), observed),
+                  "White underpromotion accepted");
+        }
 
         const chess::Board start;
         const auto before = rules::placement(start);
@@ -101,7 +106,8 @@ int main(int argc, char** argv) {
         }
         if (argc == 2) {
             rules::Stockfish engine(argv[1]);
-            const auto uci = engine.bestmove({"e2e4"}, 1550, 120);
+            const auto uci = engine.bestmove({"e2e4"}, 1550, 120, {"e7e5"});
+            check(uci == "e7e5", "Engine ignored permitted moves");
             rules::legal_uci(next, uci);
             std::cout << "Stockfish played " << uci << " after e2e4\n";
         }
