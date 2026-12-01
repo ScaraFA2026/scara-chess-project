@@ -81,13 +81,15 @@ Pose Calibration::square(const std::string &name, char piece) const {
   const std::string kind(1, static_cast<char>(std::tolower(piece)));
   return pose(number(xy[0],name), number(xy[1],name), number(config_["depth_mm"][kind],kind+" depth"));
 }
-Pose Calibration::slot(const YAML::Node &slots, size_t index, const std::string &label) const {
+Pose Calibration::slot(const YAML::Node &slots, size_t index, const std::string &label, float piece_depth) const {
   if (!slots.IsSequence() || index >= slots.size())
     throw std::runtime_error(label + " exhausted or unconfigured");
   const auto p = slots[index];
   if (!p.IsSequence() || p.size()!=3)
     throw std::runtime_error("unmeasured " + label + " #" + std::to_string(index+1));
-  return pose(number(p[0],label), number(p[1],label), number(p[2],label));
+  const auto depth = p[2];
+  const float z = depth.IsScalar() && depth.Scalar()=="piece" ? piece_depth : number(depth,label);
+  return pose(number(p[0],label), number(p[1],label), z);
 }
 Plan Calibration::plan(const Board &before, const std::string &uci, const std::string &captured,
                        const std::string &rook_from, const std::string &rook_to, const Inventory &inventory) const {
@@ -106,8 +108,9 @@ Plan Calibration::plan(const Board &before, const std::string &uci, const std::s
     char p = before.at(s);
     const auto slots = config_["drop_slots"];
     auto &index = result.after.used_drop;
-    const auto target = slot(slots, index, "tray");
-    result.transfers.push_back(transfer(square(s,p),target));
+    const auto pickup = square(s,p);
+    const auto target = slot(slots, index, "tray", pickup.depth);
+    result.transfers.push_back(transfer(pickup,target));
     ++index;
   };
   if (!captured.empty()) discard(captured); // Includes en passant's separate square.
@@ -121,9 +124,10 @@ Plan Calibration::plan(const Board &before, const std::string &uci, const std::s
       move_on_board('p');
       result.after.proxy_queens.insert(to);
     } else {
-      const auto reserve = slot(reserves, index, std::string(1,type)+" reserve");
+      const auto destination = square(to,type);
+      const auto reserve = slot(reserves, index, std::string(1,type)+" reserve", destination.depth);
       discard(from);
-      result.transfers.push_back(transfer(reserve,square(to,type)));
+      result.transfers.push_back(transfer(reserve,destination));
       result.after.used_reserve[type]=index+1;
     }
   } else {

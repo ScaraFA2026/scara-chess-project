@@ -1,4 +1,5 @@
 #include "scara_chess_game/motion_plan.hpp"
+#include <cctype>
 #include <cmath>
 #include <iostream>
 #include <stdexcept>
@@ -8,6 +9,46 @@ void check(bool value,const char *message) { if(!value) throw std::runtime_error
 template<class F> void rejects(F f) {
   try { f(); } catch (const std::exception &) { return; }
   throw std::runtime_error("expected calibration refusal");
+}
+void capture_box_checks(const YAML::Node &game_config) {
+  const Calibration game(game_config);
+  const auto slots=game_config["drop_slots"];
+  check(slots.size()==22,"production tray needs T3 through T24");
+  for (size_t i=0; i<slots.size(); ++i) {
+    Inventory stock;
+    stock.used_drop=i;
+    for (char victim : std::string("PNBRQ")) {
+      const auto plan=game.plan({{"c3",'b'},{"d4",victim}},"c3d4","d4","","",stock);
+      const auto &drop=plan.transfers.at(0);
+      const std::string kind(1, static_cast<char>(std::tolower(victim)));
+      const float depth=game_config["depth_mm"][kind].as<float>();
+      check(drop[2]==depth && drop[5]==depth,"tray release must use captured piece depth");
+      check(drop[3]==slots[i][0].as<float>() && drop[4]==slots[i][1].as<float>(),
+            "release must use the next capture slot coordinates");
+    }
+  }
+
+  const Board quiet{{"a2",'p'}};
+  Inventory inventory;
+  for (const char *name : {"T1","T2"}) {
+    const auto plan=game.plan(quiet,"a2a1q","","","",inventory);
+    const auto &pickup=plan.transfers.at(1);
+    const auto slot=game_config["queen_positions"][name];
+    check(pickup[0]==slot[0].as<float>() && pickup[1]==slot[1].as<float>() &&
+          pickup[2]==game_config["depth_mm"]["q"].as<float>(), "queen reserve order and depth");
+    inventory=plan.after;
+  }
+  const auto third=game.plan(quiet,"a2a1q","","","",inventory);
+  check(third.transfers.size()==1 && third.after.proxy_queens.count("a1"),"third promotion uses a pawn");
+  auto config=YAML::Clone(game_config);
+  config["promotion_reserves"]["q"]=YAML::Load("[[0.1, 0.1, null]]");
+  const Board promotion{{"a2",'p'},{"b1",'R'}};
+  rejects([&]{Calibration(config).plan(promotion,"a2b1q","b1","","",{});});
+  config["promotion_reserves"]["q"][0][2]=100;
+  const auto plan=Calibration(config).plan(promotion,"a2b1q","b1","","",{});
+  check(plan.transfers.at(1)[5]==config["depth_mm"]["p"].as<float>(),
+        "discarded promoting pawn uses pawn depth in its capture slot");
+  check(plan.transfers.at(2)[2]==100,"replacement queen uses reserve pickup depth");
 }
 void proxy_checks(const YAML::Node &tuned_config, const Board &before) {
   auto config = YAML::Clone(tuned_config);
@@ -66,6 +107,7 @@ void proxy_checks(const YAML::Node &tuned_config, const Board &before) {
 int main(int argc, char **argv) {
   if (argc!=2) return 2;
   auto config=YAML::LoadFile(argv[1]);
+  capture_box_checks(config);
   config["depth_mm"]["p"]=YAML::Null;
   config["drop_slots"][0]=YAML::Null;
   Calibration production(YAML::Clone(config));
@@ -82,7 +124,7 @@ int main(int argc, char **argv) {
   // Synthetic fixtures only; these coordinates are never deployed as tuning.
   for (auto piece: {"q","r","b","n","k"}) config["depth_mm"][piece]=109.0;
   for(size_t i=0;i<22;++i) config["drop_slots"][i]=YAML::Load("[0.11, -0.1, 102]");
-  config["promotion_reserves"]["q"][0]=YAML::Load("[0.15, 0.02, 110]");
+  config["promotion_reserves"]["q"]=YAML::Load("[[0.15, 0.02, 110]]");
   Calibration tuned(config);
   Inventory stock; stock.used_drop=4;
   auto promotion=tuned.plan(board,"a2b1q","b1","","",stock);

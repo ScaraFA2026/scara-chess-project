@@ -30,7 +30,7 @@ public:
 private:
   YAML::Node config_;
   Pose square(const std::string &name, char piece) const;
-  Pose slot(const YAML::Node &slots, size_t index, const std::string &label) const;
+  Pose slot(const YAML::Node &slots, size_t index, const std::string &label, float piece_depth) const;
 };
 std::vector<uint8_t> encode_batch(const std::vector<Transfer> &moves, size_t first);
 } // namespace scara

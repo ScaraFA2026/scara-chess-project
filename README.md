@@ -9,8 +9,8 @@ As of December 1, 2026, the printed pieces and their trained classifier are stil
 
 - [ ] Finish printing the pieces and supply the team's trained ONNX model with its class order and side mapping. Verify recognition with the actual pieces on the D435.
 - [ ] Confirm physical pickup and release for all six provisional piece depths.
-- [ ] Confirm Z at the 22 capture positions T3–T24. Their joint coordinates are recorded.
-- [ ] Confirm the loaded Black reserves and their pickup depths. The queen positions T1 and T2 have measured joint coordinates. Black can promote to a queen with zero spare queens.
+- [x] Configure T3–T24 to use the carried piece’s board contact depth.
+- [x] Configure two Black spare queens at T1 and T2, both using the board queen contact depth.
 - [ ] Flash the integrated RBT6 image, check clearance carrying the tallest piece across the occupied board, and observe a physical game through setup, White's move, Black's reply and board verification. Exercise physical capture and promotion with the final fixtures.
 
 ## Game configuration
@@ -18,8 +18,8 @@ As of December 1, 2026, the printed pieces and their trained classifier are stil
 The Jetson [arm configuration](src/scara_chess_game/config/arm.yaml) contains the November 30 rotated-board calibration for all 64 squares. J0 and J1 are output revolutions relative to the physical home reference. Set the following values before playing.
 
 - Under `depth_mm`, enter downward Z contact depths in millimeters for pawn (`p`), knight (`n`), bishop (`b`), rook (`r`), queen (`q`) and king (`k`). The December 1 values are provisional pending physical confirmation.
-- The 22 tray positions T3–T24 are in drop order, each stored as `[j0_rev, j1_rev, depth_mm]`. Captured White pieces and Black pawns removed for promotion share this tray. The human removes captured Black pieces.
-- Enter Black's queen, rook, bishop and knight reserve positions in pickup order. Leave `promotion_reserves.q` as `[]` for zero spare queens. For one or two spare queens use [*T1] or [*T1, *T2] after confirming their contact depths. A `null` entry declares a loaded piece awaiting measurement. Reset the tray and replenish the configured reserves when starting a new game.
+- The 22 tray positions T3–T24 are in drop order, each stored as `[j0_rev, j1_rev, piece]`. The planner resolves `piece` from the carried piece’s contact depth. A numeric third value specifies an absolute depth in millimeters. Captured White pieces and Black pawns removed for promotion share this tray. The human removes captured Black pieces.
+- Enter Black's queen, rook, bishop and knight reserve positions in pickup order. Leave `promotion_reserves.q` as `[]` for zero spare queens. The default loads two Black queens in order with `[*T1, *T2]`. Both use the queen contact depth (currently 104 mm). A `null` entry declares a loaded piece awaiting measurement. Reset the tray and replenish the configured reserves when starting a new game.
 - Supply the trained model and its class mapping using the [vision manifest](src/scara_chess_vision/README.md). The camera must stay fixed after the empty-board lock. The current mount uses H1 in the upper left.
 
 Black uses configured spare queens in order. After the last spare, the arm moves the promoting pawn onto the promotion square and leaves it in play. When the camera verifies the move, OLED1 lists the square under “Pawn plays queen.” The camera continues to recognize the pawn shape and the arm uses pawn contact depth. The rules and Stockfish treat it as a queen. The displayed square follows each verified move until White captures it, earning credit for a queen. Multiple pawn-shaped queens can be in play at once.
