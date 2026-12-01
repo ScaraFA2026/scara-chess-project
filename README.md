@@ -10,7 +10,7 @@ As of November 30, 2026, the printed pieces and their trained classifier are sti
 - [ ] Finish printing the pieces and supply the team's trained ONNX model with its class order and side mapping. Verify recognition with the actual pieces on the D435.
 - [ ] Measure and enter the six piece contact depths from Z home.
 - [ ] Measure the 20 shared tray poses in order.
-- [ ] Count the available Black promotion reserves, including whether a spare queen exists, and measure the pickup poses for the pieces actually on hand.
+- [ ] Count the available Black promotion reserves and measure the pickup poses for the pieces actually loaded. Black can promote to a queen with zero spare queens.
 - [ ] Flash the integrated RBT6 image, check clearance carrying the tallest piece across the occupied board, and observe a physical game through setup, White's move, Black's reply and board verification. Exercise physical capture and promotion with the final fixtures.
 
 ## Game configuration
@@ -19,10 +19,12 @@ The Jetson [arm configuration](src/scara_chess_game/config/arm.yaml) contains th
 
 - Under `depth_mm`, enter downward Z contact depths in millimeters for pawn (`p`), knight (`n`), bishop (`b`), rook (`r`), queen (`q`) and king (`k`). The pawn bench test used 117.5 mm. All six game values are open for tuning.
 - Measure the 20 tray positions in drop order and enter each as `[j0_rev, j1_rev, depth_mm]`. Captured White pieces and Black pawns removed for promotion share this tray. The human removes captured Black pieces.
-- Enter Black's queen, rook, bishop and knight reserve positions in pickup order. Reset the tray and replenish the reserves when starting a new game.
+- Enter Black's queen, rook, bishop and knight reserve positions in pickup order. Leave `promotion_reserves.q` as `[]` for zero spare queens. For one spare queen, enter one measured pose. A `null` entry declares a loaded piece awaiting measurement. Reset the tray and replenish the configured reserves when starting a new game.
 - Supply the trained model and its class mapping using the [vision manifest](src/scara_chess_vision/README.md). The camera must stay fixed after the empty-board lock. The current mount uses H1 in the upper left.
 
-An unresolved pose or exhausted slot raises a calibration fault before the first transfer of that chess move. A promotion capture can require three transfers. The Jetson resolves all three before sending the first pair, then waits for the matching completion before sending the remaining transfer.
+Black uses configured spare queens in order. After the last spare, the arm moves the promoting pawn onto the promotion square and leaves it in play. When the camera verifies the move, OLED1 lists the square under “Pawn plays queen.” The camera continues to recognize the pawn shape and the arm uses pawn contact depth. The rules and Stockfish treat it as a queen. The displayed square follows each verified move until White captures it, earning credit for a queen. Multiple pawn-shaped queens can be in play at once.
+
+On a capture-promotion, Black clears the captured White piece into the next tray slot first. With a physical reserve, the arm moves the Black pawn to the following slot and brings the reserve piece to the promotion square. With a pawn playing queen, the pawn goes directly to that square. The Jetson checks every required pose and slot before sending the first transfer. Rook, bishop and knight underpromotions require their respective reserves.
 
 ## Build and run
 
@@ -77,6 +79,8 @@ Use standard identifiers with bit-rate switching. The frame header is `[2, opcod
 
 Each MOVE transfer contains seven little-endian float32 values in this order: pickup J0, pickup J1, pickup depth, placement J0, placement J1, placement depth and wrist rotation in degrees. The wrist command is CCW-positive, `360 × (ΔJ0 + ΔJ1)`. A single transfer occupies 32 bytes including the header. Two transfers occupy 64 bytes including four trailing zero bytes. The PCB raises Z, unwinds and homes before reporting DONE. The selected CAN IDs keep game messages off the servo destination addresses. [moteus addressing](https://mjbots.github.io/moteus/protocol/can/#can-id)
 
+METRICS carries ten capture counts and a little-endian 16-bit fullmove number. When pawns represent Black queens, eight additional bytes mark their squares for OLED1. The first byte covers rank 1 and bit 0 covers file a. A 16-byte frame, including the header, clears the list. A 24-byte frame replaces it.
+
 ## Software checks
 
 Source the built workspace on the Jetson and run the following checks.
@@ -88,10 +92,13 @@ python3 src/scara_chess_game/test/game_smoke.py
 python3 src/scara_chess_io/test/check_virtual_bus.py
 python3 src/scara_chess_game/test/full_game.py
 python3 src/scara_chess_game/test/full_game.py --specials
+python3 src/scara_chess_game/test/full_game.py --proxy
 ```
 
 The smoke test runs the real orchestrator, legal-move node and Stockfish with simulated PCB events and camera observations. It checks setup and illegal-move retries, the packed motion command, ACK and DONE ordering, board verification and the next White turn. The firmware's host simulations run separately on the Mac.
 
 The full-game test compiles the STM32 game and motion code for the Jetson CPU and connects it to the ROS nodes through a private virtual CAN-FD interface. A second Stockfish process plays White. Simulated magnet edges pick pieces off squares and put them on destination squares or tray slots. The vision node locks a rendered board, crops its squares and runs a small deterministic ONNX test model. The test reports completed turns and transfers when the firmware displays a game result. Its model and poses live exclusively in the test fixture. For the physical game, supply the team's trained model and measured poses.
 
-The `--specials` run constrains the moves to a legal sequence that includes Black castling, en passant and a capture-promotion. It checks where every picked piece goes. On a capture-promotion, the first transfer moves the captured White piece into the next tray slot, the second moves the Black pawn into the following slot, and the third picks the promoted piece from its reserve and places it on the promotion square.
+The `--specials` run exercises Black castling, en passant and a capture-promotion to a physical reserve knight. It checks all three transfers for that promotion. The captured White piece goes into the next tray slot, the Black pawn goes into the following slot, and the reserve knight goes onto the promotion square.
+
+The `--proxy` run starts with zero spare queens. Black captures a knight and promotes on b1. The pawn-shaped queen then captures on b3, where White captures it in turn. The test checks the physical pawn label, logical queen identity, pawn contact depths, tray contents, displayed squares, queen capture credit and the next turn.

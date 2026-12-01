@@ -137,7 +137,8 @@ class Orchestrator : public rclcpp::Node {
     }
     physical_=placement(o.placement);
     if (phase_==Phase::Verify) {
-      if (physical_!=placement(black_.fen)) { stop(10,"camera disagrees with planned black move"); return; }
+      const auto expected=scara::physical_placement(black_.fen,plan_.after.proxy_queens);
+      if (physical_!=expected) { stop(10,"camera disagrees with planned black move"); return; }
       inventory_=plan_.after;
       count_captures(fen_,black_.fen,true);
       history_.push_back(black_.uci); fen_=black_.fen; baseline_=physical_;
@@ -149,7 +150,9 @@ class Orchestrator : public rclcpp::Node {
       msg::Observation b; b.id=o.id; b.placement=baseline_; before_->publish(b);
     }
     after_->publish(o);
-    msg::RulesRequest r; r.id=o.id; r.initial=initial; r.history=history_; rules_->publish(r);
+    msg::RulesRequest r; r.id=o.id; r.initial=initial; r.history=history_;
+    r.black_proxy_queens.assign(inventory_.proxy_queens.begin(),inventory_.proxy_queens.end());
+    rules_->publish(r);
   }
   void count_captures(const std::string &old_fen, const std::string &new_fen, bool by_black) {
     auto old_board=scara::board_from_fen(old_fen), new_board=scara::board_from_fen(new_fen);
@@ -165,6 +168,12 @@ class Orchestrator : public rclcpp::Node {
     std::vector<uint8_t> data(captures_.begin(),captures_.end());
     auto fullmove=history_.size()/2+1;
     data.push_back(static_cast<uint8_t>(fullmove)); data.push_back(static_cast<uint8_t>(fullmove>>8));
+    if (!inventory_.proxy_queens.empty()) {
+      std::array<uint8_t,8> ranks{};
+      for (const auto &square : inventory_.proxy_queens)
+        ranks.at(square[1]-'1') |= static_cast<uint8_t>(1U << (square[0]-'a'));
+      data.insert(data.end(),ranks.begin(),ranks.end());
+    }
     return data;
   }
   void finish(uint8_t outcome) { phase_=Phase::Finished; send(GameOver,{outcome}); }
@@ -183,7 +192,14 @@ class Orchestrator : public rclcpp::Node {
       phase_=initial?Phase::SetupButton:Phase::WhiteButton;
       send(initial?BadSetup:Illegal,{}); return;
     }
-    if (placement(r.fen)!=physical_) { stop(9,"rules and observation disagree"); return; }
+    // Only White's destination can capture a Black queen. Commit its removal
+    // after the accepted logical position also matches the raw camera board.
+    auto remaining=inventory_.proxy_queens;
+    if (!initial) remaining.erase(r.uci.substr(2,2));
+    if (scara::physical_placement(r.fen,remaining)!=physical_) {
+      stop(9,"rules and observation disagree"); return;
+    }
+    inventory_.proxy_queens=std::move(remaining);
     if (initial) {
       fen_=r.fen; baseline_=physical_; publish_position(r.outcome); return;
     }

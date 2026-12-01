@@ -94,10 +94,11 @@ bool board_pressed(void)
     return pressed;
 }
 void board_display(const char *info, const char *state, unsigned elo,
-                   const uint8_t taken[10], uint16_t move, bool ack_late)
+                   const uint8_t taken[10], uint16_t move, bool ack_late, const char *queen_pawn_squares)
 {
     (void)taken;
     printf("DISPLAY %u %u %s|%s%s\n",elo,(unsigned)move,state,info,ack_late?" (event ACK late)":"");
+    printf("QUEEN_PAWNS%s\n",queen_pawn_squares);
 }
 static void grip_changed(bool holding, float j0, float j1)
 {

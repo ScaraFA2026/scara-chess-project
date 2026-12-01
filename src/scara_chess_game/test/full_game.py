@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
-"""Play to the firmware game-over screen on a private virtual CAN bus."""
+"""Play games and verify promotion handling on a private virtual CAN bus."""
+import argparse
 from contextlib import ExitStack
 import os
 from pathlib import Path
 import shutil
 import socket
+import struct
 import subprocess
 import sys
 import tempfile
@@ -14,7 +16,7 @@ import rclpy
 from ament_index_python.packages import get_package_prefix
 import yaml
 from scara_chess_interfaces.msg import EngineResult, Observation, PcbMessage
-from fixtures.special_moves import LINE
+from fixtures.special_moves import LINES
 from synthetic_camera import create_camera
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -42,6 +44,8 @@ class Table:
     """Maintain the pieces on the table from simulated grip and release events."""
     def __init__(self, config):
         self.locations = dict(config['squares'])
+        self.contact_depths = config['depth_mm']
+        self.spare_queens = len(config['promotion_reserves']['q'])
         self.pieces = {}
         for rank, pieces in ((1, 'RNBQKBNR'), (2, 'P'*8), (7, 'p'*8), (8, 'rnbqkbnr')):
             self.pieces.update({f'{file}{rank}': p for file, p in zip(FILES, pieces)})
@@ -72,14 +76,18 @@ class Table:
             self.held = None
             self.transfers += 1
 
-    def placement(self):
+    def placement(self, proxy_queens=()):
         check(self.held is None, 'Camera capture while holding a piece')
+        for square in proxy_queens:
+            check(self.pieces.get(square) == 'p', f'Expected a physical pawn on {square}')
         ranks = []
         for r in range(8, 0, -1):
             row = ''
             empty = 0
             for f in FILES:
                 p = self.pieces.get(f'{f}{r}')
+                if f'{f}{r}' in proxy_queens:
+                    p = 'q'
                 if p:
                     row += (str(empty) if empty else '') + p
                     empty = 0
@@ -138,11 +146,17 @@ class WhitePlayer:
 
 
 class Game:
-    def __init__(self, node, pcb, table, white, specials):
+    def __init__(self, node, pcb, table, white, scenario):
         self.node, self.pcb, self.table, self.white = node, pcb, table, white
-        self.specials = specials
+        self.scenario = scenario
+        self.line = LINES.get(scenario)
         self.move_sizes = []
-        if specials:
+        self.wire_transfers = []
+        self.metrics = b''
+        self.displayed_queen_pawns = []
+        self.proxy_queens = set()
+        self.spare_queens = table.spare_queens
+        if self.line:
             self.commands = node.create_subscription(PcbMessage, 'chess/pcb/command', self.command, 10)
         self.history = []
         self.partial = ''
@@ -164,10 +178,11 @@ class Game:
     def command(self, command):
         if command.opcode == 6:  # MOVE payload length excludes the CAN header and DLC padding.
             self.move_sizes.append(len(command.data))
+            self.wire_transfers.extend(struct.iter_unpack('<7f', bytes(command.data)))
+        elif command.opcode == 9:  # Captures are always the first ten METRICS bytes.
+            self.metrics = bytes(command.data[:10])
 
     def verify_specials(self):
-        check(tuple(self.history) == LINE and self.verified == self.black_moves == 9, 'Unverified scripted line')
-        check(self.bad_setup and self.illegal, 'Missing setup or illegal retry')
         expected = [
             ('g8', 'f6', 'n'), ('g7', 'g6', 'p'), ('f8', 'g7', 'b'),
             ('e8', 'g8', 'k'), ('h8', 'f8', 'r'),  # Black castles.
@@ -192,12 +207,37 @@ class Game:
               'castling, en passant, capture-underpromotion in 2 batches, trays P/N/p, White to move.',
               flush=True)
 
+    def verify_proxy(self):
+        check(self.table.records[-5:] == [
+            ('b1', 'tray1', 'N'), ('a2', 'b1', 'p'),  # ...axb1=Q, physical pawn remains.
+            ('b3', 'tray2', 'P'), ('b1', 'b3', 'p'),  # ...Qxb3 moves two ranks up.
+            ('d7', 'd5', 'p'),                        # After White c2xb3 captures the queen.
+        ], f'Incorrect promoted-pawn transfers: {self.table.records}')
+        check(self.table.transfers == len(self.wire_transfers) == 15, 'Unexpected transfers for proxy line')
+        for index in (-4, -2):
+            pick_depth = self.wire_transfers[index][2]
+            place_depth = self.wire_transfers[index][5]
+            check(pick_depth == place_depth == self.table.contact_depths['p'],
+                  'Pawn-shaped queen requires pawn contact depth at both ends')
+        check(self.table.contact_depths['p'] != self.table.contact_depths['q'], 'Depth fixture is ambiguous')
+        check(self.table.placement() == 'rnbq1rk1/p1p1ppbp/5np1/3p4/3P3N/1P4PP/4PPB1/R1BQ1RK1',
+              'Unexpected final physical board after White captures the promoted queen')
+        check(not self.proxy_queens and self.table.spare_queens == 0, 'Incorrect final proxy inventory')
+        tray = [self.table.pieces.get(f'tray{i}') for i in range(20)]
+        check(tray == ['P', 'N', 'P'] + [None]*17, f'Promoted pawn incorrectly discarded: {tray}')
+        check(self.displayed_queen_pawns == [(), ('b1',), ('b3',), ()],
+              f'Unexpected queen squares on the display: {self.displayed_queen_pawns}')
+        check(self.metrics == bytes([2,1,0,0,0, 0,0,0,0,1]), f'Incorrect capture counts: {self.metrics}')
+        print('Pawn-shaped queen passed: capture-promotion on b1 with no spare, Qxb3 at pawn depth, '
+              'White c2xb3 captured a logical queen, display cleared and play continued.', flush=True)
+
     def observed(self, result):
         check(not result.error, f'Synthetic camera error: {result.error}')
         if self.next_verify is not None and result.id > self.engine_id:
             physical = self.table.placement()
-            check(result.placement == physical == self.next_verify,
-                  f'Vision {result.placement}, magnet result {physical}, expected {self.next_verify}')
+            check(result.placement == physical, f'Vision {result.placement}, magnet result {physical}')
+            logical = self.table.placement(self.proxy_queens)
+            check(logical == self.next_verify, f'Promoted roles give {logical}, engine expects {self.next_verify}')
             self.verified += 1
             self.next_verify = None
 
@@ -209,6 +249,15 @@ class Game:
         self.captures += bool(result.captured_square)
         self.castles += bool(result.rook_from)
         self.promotions += len(result.uci) == 5
+        source, target = result.uci[:2], result.uci[2:4]
+        if source in self.proxy_queens:
+            self.proxy_queens.remove(source)
+            self.proxy_queens.add(target)
+        elif result.uci[4:] == 'q':
+            if self.spare_queens:
+                self.spare_queens -= 1
+            else:
+                self.proxy_queens.add(target)
         self.engine_id = result.id
         self.next_verify = result.fen.split()[0]
         if self.black_moves % 10 == 0:
@@ -230,6 +279,10 @@ class Game:
             if line.startswith(('PICK ', 'PLACE ')):
                 edge, j0, j1 = line.split()
                 self.table.magnet(edge, float(j0), float(j1))
+            elif line.split()[:1] == ['QUEEN_PAWNS']:
+                squares = tuple(line.split()[1:])
+                if not self.displayed_queen_pawns or squares != self.displayed_queen_pawns[-1]:
+                    self.displayed_queen_pawns.append(squares)
             elif line.startswith('DISPLAY '):
                 _, elo, _, content = line.split(' ', 3)
                 self.terminal_elo = int(elo)
@@ -276,8 +329,14 @@ class Game:
                     setup_pressed = True
                     self.button()
             if self.state.startswith('White to move') and not self.waiting_for_white and self.next_verify is None:
-                if self.specials and len(self.history) == len(LINE):
-                    self.verify_specials()
+                if self.line and len(self.history) == len(self.line):
+                    check(tuple(self.history) == self.line and self.verified == self.black_moves == len(self.line)//2,
+                          'Unverified scripted line')
+                    check(self.bad_setup and self.illegal, 'Missing setup or illegal retry')
+                    if self.scenario == 'proxy':
+                        self.verify_proxy()
+                    else:
+                        self.verify_specials()
                     return
                 self.waiting_for_white = True
                 if not illegal_pressed:
@@ -289,20 +348,23 @@ class Game:
                         self.illegal = True
                         self.table.pieces['e7'], self.table.pieces['e2'] = 'p', 'P'
                     check(len(self.history)%2 == 0, 'White turn before Black result')
-                    uci = LINE[len(self.history)] if self.specials else self.white.choose(self.history)
+                    uci = self.line[len(self.history)] if self.line else self.white.choose(self.history)
                     self.table.white_move(uci)
+                    self.proxy_queens.discard(uci[2:4])
                     self.history.append(uci)
                 self.button()
         raise RuntimeError(f'Full-game test stalled at {self.state!r}, {self.info!r}; history {self.history}')
 
 
-def run_in_namespace(binary, specials):
+def run_in_namespace(binary, scenario):
     check({name for _,name in socket.if_nameindex()} == {'lo','chess_vcan'}, 'Expected isolated vcan namespace')
     config = yaml.safe_load((ROOT/'src/scara_chess_game/config/arm.yaml').read_text())
     config['depth_mm'] = {p: 100+i for i,p in enumerate('pnbrqk')}
     config['drop_slots'] = [[0.045, 0.01*i, 100] for i in range(20)]
     config['promotion_reserves'] = {
         p: [[0.06+0.005*i, 0.01*j, 101] for j in range(8)] for i,p in enumerate('qrbn')}
+    if scenario == 'proxy':
+        config['promotion_reserves']['q'] = []
     with tempfile.TemporaryDirectory() as tmp, ExitStack() as stack:
         path = Path(tmp)/'arm.yaml'
         path.write_text(yaml.safe_dump(config))
@@ -313,13 +375,14 @@ def run_in_namespace(binary, specials):
         white = WhitePlayer(stack)
         pcb = subprocess.Popen([binary], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
         stack.callback(stop, pcb)
-        game = Game(node, pcb, Table(config), white, specials)
+        game = Game(node, pcb, Table(config), white, scenario)
         engine_params = ['-p', 'movetime_ms:=80']
         engine_env = dict(os.environ)
-        if specials:
+        if scenario:
             wrapper = Path(__file__).with_name('fixtures') / 'special_moves.py'
             engine_params += ['-p', f'engine_path:={wrapper}']
             engine_env['SCARA_TEST_STOCKFISH'] = white.path
+            engine_env['SCARA_TEST_SCENARIO'] = scenario
         game.camera = create_camera(lambda: game.table.pieces)
         stack.callback(game.camera.destroy_node)
         for package, name, params in (
@@ -335,20 +398,22 @@ def run_in_namespace(binary, specials):
 
 
 if __name__ == '__main__':
-    args = sys.argv[1:]
-    specials = '--specials' in args
-    if specials:
-        args.remove('--specials')
-    if args[:1] == ['--inside'] and len(args) == 2:
-        run_in_namespace(args[1], specials)
-    elif not args:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--inside', metavar='VIRTUAL_PCB', help=argparse.SUPPRESS)
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument('--specials', dest='scenario', action='store_const', const='specials',
+                       help='Verify Black castling, en passant and a physical reserve underpromotion')
+    modes.add_argument('--proxy', dest='scenario', action='store_const', const='proxy',
+                       help='Verify a pawn-shaped queen with no spare, including movement and capture')
+    args = parser.parse_args()
+    if args.inside:
+        run_in_namespace(args.inside, args.scenario)
+    else:
         with tempfile.TemporaryDirectory() as tmp:
             binary = Path(tmp)/'virtual_pcb'
             subprocess.run([sys.executable, FIRMWARE/'host/check.py','--build-virtual-pcb',binary], check=True)
             command = 'ip link set lo up && ip link add chess_vcan type vcan && ip link set chess_vcan up && exec "$@"'
             subprocess.run(['unshare','--user','--map-root-user','--net','sh','-ec', command,'sh',
-                            sys.executable, __file__, '--inside', binary, *(['--specials'] if specials else [])],
+                            sys.executable, __file__, '--inside', binary, *(['--' + args.scenario] if args.scenario else [])],
                            check=True, timeout=360,
                            env={**os.environ,'ROS_LOCALHOST_ONLY':'1','ROS_DOMAIN_ID':'182'})
-    else:
-        sys.exit('Usage: python3 full_game.py [--specials]')

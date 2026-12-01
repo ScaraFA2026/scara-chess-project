@@ -18,6 +18,7 @@ static struct {
     const char *info, *outcome, *latched_info;
     unsigned elo;
     uint8_t taken[10], arm_fault;
+    char queen_pawn_squares[8 * 3 + 1];
     uint16_t move, tx_seq, active_move, connect_seq;
     bool connected, dirty, moving, probing, pending, late, can_ready, move_armed;
     uint8_t ack_retry[5], queued_op, queued_len;
@@ -112,6 +113,7 @@ static uint8_t command(const uint8_t *p, unsigned len)
         game.tx_seq = seq;
         game.move = 1;
         memset(game.taken,0,sizeof game.taken);
+        game.queen_pawn_squares[0]='\0';
         if (game.arm_fault) display(FAILED,game.latched_info);
         else {
             display(LOCKING,"Jetson connected");
@@ -119,12 +121,25 @@ static uint8_t command(const uint8_t *p, unsigned len)
             arm_probe();
         }
         return ACK_OK;
-    case CMD_METRICS:
-        if (len != 16 || !read_u16(p+14)) return ACK_INVALID;
+    case CMD_METRICS: {
+        if ((len != 16 && len != 24) || !read_u16(p+14)) return ACK_INVALID;
+        char squares[sizeof game.queen_pawn_squares] = {0};
+        unsigned used=0;
+        for (unsigned rank=0; len==24 && rank<8; ++rank) {
+            for (unsigned file=0; file<8; ++file) {
+                if (!(p[16+rank] & (1U << file))) continue;
+                if (used+3 >= sizeof squares) return ACK_INVALID;
+                squares[used++]=' ';
+                squares[used++]=(char)('a'+file);
+                squares[used++]=(char)('1'+rank);
+            }
+        }
+        memcpy(game.queen_pawn_squares,squares,sizeof squares);
         memcpy(game.taken,p+4,10);
         game.move = read_u16(p+14);
         game.dirty = true;
         return ACK_OK;
+    }
     case CMD_FAULT:
         if (len != 5 || !p[4] || p[4] >= sizeof errors/sizeof errors[0]) return ACK_INVALID;
         if (game.moving) {
@@ -300,7 +315,7 @@ void game_poll(void)
     if (game.dirty) {
         board_display(game.info,
                       game.screen==FINISHED ? game.outcome : titles[game.screen],
-                      game.elo,game.taken,game.move,game.late);
+                      game.elo,game.taken,game.move,game.late,game.queen_pawn_squares);
         game.dirty = false;
     }
 }

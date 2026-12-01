@@ -89,7 +89,8 @@ bool board_send(unsigned id, const uint8_t *data, unsigned length)
 }
 uint32_t board_now(void) { return HAL_GetTick(); }
 void board_display(const char *info, const char *state, unsigned elo,
-                   const uint8_t taken[10], uint16_t move, bool ack_late)
+                   const uint8_t taken[10], uint16_t move, bool ack_late,
+                   const char *queen_pawn_squares)
 {
     static const unsigned points[] = {1,3,3,5,9};
     int material = 0;
@@ -98,6 +99,10 @@ void board_display(const char *info, const char *state, unsigned elo,
     oled_text(&screens,OLED_1,0,0,"Chess robot");
     oled_text(&screens,OLED_1,0,18,info);
     if (ack_late) oled_text(&screens,OLED_1,0,36,"Jetson no event ACK (2 seconds)");
+    if (queen_pawn_squares[0]) {
+        snprintf(line,sizeof line,"Pawn plays queen%s",queen_pawn_squares);
+        oled_text(&screens,OLED_1,0,51,line);
+    }
     oled_refresh(&screens,OLED_1);
     oled_clear(&screens,OLED_2);
     oled_text(&screens,OLED_2,0,0,state);

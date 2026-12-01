@@ -52,9 +52,11 @@ private:
                 if (!answer.initial && !s.before->error.empty()) throw std::runtime_error(s.before->error);
                 auto board = rules::replay(s.request->history);
                 if (answer.initial) {
-                    answer.legal = s.request->history.empty() && s.after->placement == rules::placement(board);
+                    answer.legal = s.request->history.empty() && s.request->black_proxy_queens.empty() &&
+                                   s.after->placement == rules::placement(board);
                 } else if (rules::outcome(board) == rules::ongoing) {
-                    const auto move = rules::white_move(board, s.before->placement, s.after->placement);
+                    const auto move = rules::white_move(board, s.before->placement, s.after->placement,
+                                                        s.request->black_proxy_queens);
                     if (move) {
                         answer.uci = chess::uci::moveToUci(*move);
                         board.makeMove<true>(*move);

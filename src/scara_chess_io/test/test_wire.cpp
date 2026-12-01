@@ -36,6 +36,19 @@ TEST(Wire, DuplicateEventIsAcknowledgedAndReportedOnlyOnce) {
   EXPECT_EQ(history.record(e), wire::EventHistory::Result::conflict);
 }
 
+TEST(Wire, MetricsWithOptionalQueenSquares) {
+  for (size_t n : {12u, 20u}) {
+    std::vector<uint8_t> data(n, 0);
+    data[10] = 21;
+    if (n == 20) data[19] = 0x80;  // h8
+    auto f = wire::command(9, 5, data);
+    ASSERT_TRUE(f);
+    EXPECT_EQ(f->len, 4 + n);
+    EXPECT_TRUE(std::equal(data.begin(), data.end(), f->data + 4));
+  }
+  EXPECT_FALSE(wire::command(9, 5, std::vector<uint8_t>(19)));
+}
+
 TEST(Wire, MalformedFramesNeverBecomeEventsOrAcknowledgments) {
   auto f = wire::header(wire::command_ack_id, 6, 5, 5);
   ASSERT_TRUE(wire::valid_ack(f));

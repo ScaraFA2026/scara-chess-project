@@ -15,6 +15,8 @@ Power-up leaves the arm stationary. OLED1 displays the connection or fault statu
 
 OLED2 displays the turn, Elo, fullmove number and counts of each captured piece type. White's capture score is the value White has captured minus the value Black has captured. The Jetson provides the counts. A missing event ACK appears on OLED1 after two seconds. The PCB resends the same event sequence until acknowledged. A fresh connection starts board setup again when the arm is idle. A reported QDD controller fault, a missing drive, or an interrupted physical move remains latched across reconnects. Correct the fault and reset the PCB before starting again.
 
+When Black promotes using the pawn itself, OLED1 lists its verified square beside “Pawn plays queen.” The square follows the piece for the game. When White captures it, the square disappears and OLED2 credits White with a queen.
+
 ## Motion and communication
 
 The Jetson commands one or two ordered transfers per CAN FD frame on the shared 1 Mbit/s nominal, 5 Mbit/s data bus. The four game identifiers are 0x350–0x353. Moteus feedback uses FIFO0 and game traffic uses FIFO1. Arm movement starts after the move ACK is queued. DONE includes the original move sequence and follows release, Z lift, wrist unwind, joint rehoming and acknowledged QDD stops.

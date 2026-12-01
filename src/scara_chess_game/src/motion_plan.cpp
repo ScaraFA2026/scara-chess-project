@@ -8,20 +8,43 @@
 #include <utility>
 
 namespace scara {
-Board board_from_fen(const std::string &fen) {
-  Board board;
+namespace {
+template<class Visitor>
+void visit_pieces(const std::string &fen, Visitor visit) {
   int rank = 8, file = 0;
-  for (char c : fen.substr(0, fen.find(' '))) {
+  for (size_t i=0; i<fen.size() && fen[i]!=' '; ++i) {
+    const char c = fen[i];
     if (c == '/' && file == 8 && rank > 1) { --rank; file = 0; continue; }
     if (c >= '1' && c <= '8') file += c - '0';
     else if (file < 8 && std::string("prnbqkPRNBQK").find(c) != std::string::npos) {
       std::string square{static_cast<char>('a' + file++), static_cast<char>('0' + rank)};
-      board.emplace(square, c);
+      visit(square, c, i);
     } else throw std::invalid_argument("invalid piece placement");
     if (file > 8) throw std::invalid_argument("invalid rank width");
   }
   if (rank != 1 || file != 8) throw std::invalid_argument("incomplete board");
+}
+}
+
+Board board_from_fen(const std::string &fen) {
+  Board board;
+  visit_pieces(fen, [&](const std::string &square, char piece, size_t) {
+    board.emplace(square,piece);
+  });
   return board;
+}
+
+std::string physical_placement(const std::string &logical_fen, const std::set<std::string> &proxy_queens) {
+  auto raw = logical_fen.substr(0,logical_fen.find(' '));
+  size_t found = 0;
+  visit_pieces(logical_fen, [&](const std::string &square, char piece, size_t i) {
+    if (!proxy_queens.count(square)) return;
+    if (piece!='q') throw std::invalid_argument("expected a black proxy queen on "+square);
+    raw[i]='p';
+    ++found;
+  });
+  if (found!=proxy_queens.size()) throw std::invalid_argument("proxy queen on an empty or invalid square");
+  return raw;
 }
 
 namespace {
@@ -73,6 +96,12 @@ Plan Calibration::plan(const Board &before, const std::string &uci, const std::s
   const auto from = uci.substr(0,2), to = uci.substr(2,2);
   const char mover = before.at(from);
   if (!std::islower(mover)) throw std::runtime_error("expected a black mover");
+  for (const auto &s : inventory.proxy_queens) {
+    if (before.at(s)!='q') throw std::invalid_argument("expected a black proxy queen on "+s);
+  }
+  auto move_on_board = [&](char body) {
+    result.transfers.push_back(transfer(square(from,body),square(to,body)));
+  };
   auto discard = [&](const std::string &s) {
     char p = before.at(s);
     const auto slots = config_["drop_slots"];
@@ -84,14 +113,27 @@ Plan Calibration::plan(const Board &before, const std::string &uci, const std::s
   };
   if (!captured.empty()) discard(captured); // Includes en passant's separate square.
   if (uci.size()==5) {
-    discard(from);
-    char type = uci.back();
-    auto &index = result.after.used_reserve[type];
-    auto reserve = slot(config_["promotion_reserves"][std::string(1,type)], index, std::string(1,type)+" reserve");
-    result.transfers.push_back(transfer(reserve,square(to,type)));
-    ++index;
+    if (mover!='p') throw std::invalid_argument("expected a black pawn to promote");
+    const char type = uci.back();
+    const auto reserves = config_["promotion_reserves"][std::string(1,type)];
+    const auto used = inventory.used_reserve.find(type);
+    const size_t index = used==inventory.used_reserve.end() ? 0 : used->second;
+    if (type=='q' && reserves.IsSequence() && index==reserves.size()) {
+      move_on_board('p');
+      result.after.proxy_queens.insert(to);
+    } else {
+      const auto reserve = slot(reserves, index, std::string(1,type)+" reserve");
+      discard(from);
+      result.transfers.push_back(transfer(reserve,square(to,type)));
+      result.after.used_reserve[type]=index+1;
+    }
   } else {
-    result.transfers.push_back(transfer(square(from,mover),square(to,mover)));
+    if (result.after.proxy_queens.erase(from)) {
+      move_on_board('p');
+      result.after.proxy_queens.insert(to);
+    } else {
+      move_on_board(mover);
+    }
     if (!rook_from.empty())
       result.transfers.push_back(transfer(square(rook_from,'r'),square(rook_to,'r')));
   }

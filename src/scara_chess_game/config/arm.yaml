@@ -70,12 +70,14 @@ squares:
 # Set each game-piece contact depth after tuning, including the pawn.
 depth_mm: {p: null, n: null, b: null, r: null, q: null, k: null}
 
-# One tray, in loading order. Captured White pieces and promoted Black pawns
-# use the next position. Each pose is [j0_rev, j1_rev, depth_mm].
+# One tray in loading order, for captured White pieces and Black pawns exchanged
+# for a physical reserve. Each pose is [j0_rev, j1_rev, depth_mm].
 drop_slots: [null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null]
-# Black promotion reserves in pickup order. Add more poses as needed.
+# List each loaded Black reserve in pickup order. [] means zero loaded.
+# A null entry denotes a loaded piece whose pickup pose still needs measuring.
+# After the last physical queen is used, the promoting pawn represents a queen.
 promotion_reserves:
-  q: [null]
+  q: []
   r: [null]
   b: [null]
   n: [null]

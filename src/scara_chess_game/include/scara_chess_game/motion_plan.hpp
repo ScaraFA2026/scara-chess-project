@@ -2,6 +2,7 @@
 #include <array>
 #include <cstdint>
 #include <map>
+#include <set>
 #include <string>
 #include <vector>
 #include <yaml-cpp/yaml.h>
@@ -9,11 +10,13 @@
 namespace scara {
 using Board = std::map<std::string, char>;
 Board board_from_fen(const std::string &fen);
+std::string physical_placement(const std::string &logical_fen, const std::set<std::string> &proxy_queens);
 struct Pose { float j0, j1, depth; };
 using Transfer = std::array<float, 7>;
 struct Inventory {
   size_t used_drop = 0;
   std::map<char, size_t> used_reserve;
+  std::set<std::string> proxy_queens; // Black queens represented by physical pawns.
 };
 struct Plan {
   std::vector<Transfer> transfers;

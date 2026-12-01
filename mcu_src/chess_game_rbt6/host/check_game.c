@@ -13,6 +13,7 @@ static unsigned starts, arm_polls;
 static ArmState motor;
 static ArmTransfer accepted[2];
 static const char *shown_info, *shown_state;
+static char shown_queens[25];
 static unsigned shown_elo;
 static bool shown_late;
 void board_init(void) {}
@@ -34,9 +35,10 @@ bool board_send(unsigned id, const uint8_t *p, unsigned len)
     f->id=id; f->length=len; memcpy(f->data,p,len); return true;
 }
 void board_display(const char *info, const char *state, unsigned elo,
-                   const uint8_t taken[10], uint16_t move, bool late)
+                   const uint8_t taken[10], uint16_t move, bool late, const char *queen_pawn_squares)
 {
     (void)taken; (void)move;
+    snprintf(shown_queens,sizeof shown_queens,"%s",queen_pawn_squares);
     shown_info=info; shown_state=state; shown_elo=elo; shown_late=late;
 }
 bool arm_can_init(void) { return true; }
@@ -148,5 +150,23 @@ int main(void)
         assert(strstr(shown_info,interrupted?"mismatch":"controller fault"));
         ack_event(); button(); assert(!game.pending);
     }
-    puts("PASS CAN-FD DLC, both ACK directions, retry and sequence wrap, Elo, button gating, OLED states, queued DONE, multi-batch moves");
+    reset(ARM_IDLE);
+    submit(cmd(CMD_CONNECT,1,4),ACK_OK);
+    Frame marked=cmd(CMD_METRICS,2,24);
+    write_u16(marked.data+14,19);
+    marked.data[16]=0x81; marked.data[18]=0x02;
+    submit(marked,ACK_OK); assert(!strcmp(shown_queens," a1 h1 b3"));
+    marked.data[16]=0xff; marked.data[18]=0;
+    write_u16(marked.data+2,3);
+    submit(marked,ACK_OK); assert(!strcmp(shown_queens," a1 b1 c1 d1 e1 f1 g1 h1"));
+    marked.data[23]=0x80;
+    write_u16(marked.data+2,4); write_u16(marked.data+14,20);
+    submit(marked,ACK_INVALID);
+    assert(game.move==19 && !strcmp(shown_queens," a1 b1 c1 d1 e1 f1 g1 h1"));
+    write_u16(metrics.data+2,5);
+    submit(metrics,ACK_OK); assert(!shown_queens[0]);
+    marked.data[16]=0; write_u16(marked.data+2,6);
+    submit(marked,ACK_OK); assert(!strcmp(shown_queens," h8"));
+    submit(cmd(CMD_CONNECT,7,4),ACK_OK); assert(!shown_queens[0]);
+    puts("PASS CAN-FD DLC, both ACK directions, retry and sequence wrap, Elo, button gating, OLED states and queen squares, queued DONE, multi-batch moves");
 }

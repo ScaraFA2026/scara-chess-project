@@ -9,6 +9,60 @@ template<class F> void rejects(F f) {
   try { f(); } catch (const std::exception &) { return; }
   throw std::runtime_error("expected calibration refusal");
 }
+void proxy_checks(const YAML::Node &tuned_config, const Board &before) {
+  auto config = YAML::Clone(tuned_config);
+  config["promotion_reserves"]["q"] = YAML::Load("[]");
+  config["depth_mm"]["q"] = YAML::Null; // A pawn body never requires queen contact calibration.
+  Calibration no_queens(config);
+  Inventory stock;
+  const auto quiet = no_queens.plan(before,"a2a1q","","","",stock);
+  check(quiet.transfers.size()==1 && quiet.after.used_drop==0 && quiet.after.used_reserve.empty(),
+        "quiet proxy promotion should only move the physical pawn");
+  check(quiet.transfers[0][2]==117.5f && quiet.transfers[0][5]==117.5f, "promotion uses pawn depths");
+  check(quiet.after.proxy_queens==std::set<std::string>{"a1"} && stock.proxy_queens.empty(),
+        "mark destination only in staged inventory");
+
+  auto capture = no_queens.plan(before,"a2b1q","b1","","",stock);
+  check(capture.transfers.size()==2 && capture.after.used_drop==1 && capture.after.used_reserve.empty(),
+        "proxy capture-promotion tray and reserve usage");
+  check(capture.transfers[0][2]==109 && capture.transfers[0][5]==102 &&
+        capture.transfers[1][2]==117.5f && capture.transfers[1][5]==117.5f,
+        "captured rook goes to tray before pawn takes its square");
+  const std::string fen = "7q/8/8/8/8/8/3N4/1q6 w - - 0 2";
+  check(physical_placement(fen,capture.after.proxy_queens)=="7q/8/8/8/8/8/3N4/1p6",
+        "vision sees the proxy as a black pawn and the real queen as a queen");
+  check(physical_placement(fen,{"b1","h8"})=="7p/8/8/8/8/8/3N4/1p6","two proxies");
+  rejects([&]{physical_placement(fen,{"d2"});});
+  rejects([&]{physical_placement(fen,{"a4"});});
+
+  const auto queens = board_from_fen(fen);
+  auto moved = no_queens.plan(queens,"b1e4","","","",capture.after);
+  check(moved.after.proxy_queens==std::set<std::string>{"e4"} && moved.transfers[0][2]==117.5f &&
+        moved.transfers[0][5]==117.5f, "diagonal queen move tracks the pawn body");
+  // A later queen capture carries the same pawn body and discards the victim.
+  Board again{{"e4",'q'},{"e1",'N'}};
+  auto takes = no_queens.plan(again,"e4e1","e1","","",moved.after);
+  check(takes.transfers.size()==2 && takes.after.used_drop==2 &&
+        takes.transfers.back()[2]==117.5f && takes.transfers.back()[5]==117.5f &&
+        takes.after.proxy_queens==std::set<std::string>{"e1"}, "proxy queen capture");
+  stock.used_drop = 20;
+  rejects([&]{no_queens.plan(before,"a2b1q","b1","","",stock);});
+  check(stock.used_drop==20 && stock.proxy_queens.empty(), "failed move leaked proxy");
+  check(no_queens.plan(before,"a2a1q","","","",stock).after.used_drop==20,
+        "a full tray does not prevent quiet pawn-as-queen promotion");
+
+  const Calibration one_queen(YAML::Clone(tuned_config));
+  const auto real = one_queen.plan(before,"a2a1q","","","",{});
+  check(real.transfers.size()==2 && real.after.used_drop==1 && real.after.used_reserve.at('q')==1 &&
+        real.after.proxy_queens.empty(),"first promotion uses loaded physical queen");
+  const auto second = one_queen.plan(before,"a2b1q","b1","","",real.after);
+  check(second.transfers.size()==2 && second.after.used_drop==2 && second.after.used_reserve.at('q')==1 &&
+        second.after.proxy_queens==std::set<std::string>{"b1"},"exhausted queen stock uses pawn");
+  config["promotion_reserves"]["q"] = YAML::Load("[null]");
+  config["depth_mm"]["q"] = 109;
+  const Calibration unmeasured(config);
+  rejects([&]{unmeasured.plan(before,"a2a1q","","","",{});});
+}
 int main(int argc, char **argv) {
   if (argc!=2) return 2;
   auto config=YAML::LoadFile(argv[1]);
@@ -41,5 +95,6 @@ int main(int argc, char **argv) {
   stock.used_drop=19; rejects([&]{tuned.plan(board,"a2b1q","b1","","",stock);});
   check(stock.used_drop==19,"partial tray reservation leaked");
   stock.used_drop=20; rejects([&]{tuned.plan(board,"e4d3","d4","","",stock);});
-  std::cout<<"calibrated moves, special moves, inventory and CAN batches passed\n";
+  proxy_checks(config,board);
+  std::cout<<"calibrated moves, special moves, physical and pawn-shaped queens, inventory and CAN batches passed\n";
 }

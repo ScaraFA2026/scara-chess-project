@@ -51,8 +51,8 @@ inline std::optional<canfd_frame> command(uint8_t op, uint16_t seq,
       length = 5;
       break;
     case 9:
-      if (n != 12) return {};
-      length = 16;
+      if (n != 12 && n != 20) return {};
+      length = static_cast<uint8_t>(4+n);
       break;
     default: return {};
   }

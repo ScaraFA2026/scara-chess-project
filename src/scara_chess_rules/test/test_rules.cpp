@@ -17,8 +17,43 @@ void recognize(const char* fen, const std::string& uci) {
     check(result && chess::uci::moveToUci(*result) == uci, "Failed to match legal observed move");
 }
 
+void test_proxy_queens() {
+    const chess::Board position("q6k/8/q7/1p6/3Rq3/8/8/4K3 w - - 0 1");
+    const std::vector<std::string> proxies{"e4", "a6"};
+    const std::string before = "q6k/8/p7/1p6/3Rp3/8/8/4K3";
+    const auto mask = rules::proxy_queen_squares(position, proxies);
+    check(rules::physical_placement(position, mask) == before, "Incorrect physical labels for multiple queens");
+
+    const std::string king_evades = "q6k/8/p7/1p6/3Rp3/8/8/5K2";
+    const auto quiet = rules::white_move(position, before, king_evades, proxies);
+    check(quiet && chess::uci::moveToUci(*quiet) == "e1f1", "King evasion with unchanged proxies rejected");
+    check(!rules::white_move(position, before, "q6k/8/p7/1p1R4/4p3/8/8/4K3", proxies),
+          "Pawn-shaped queen's check ignored");
+    check(!rules::white_move(position, before, "q6k/8/q7/1p6/3Rp3/8/8/5K2", proxies),
+          "Unrelated physical change from pawn to queen accepted");
+    check(!rules::white_move(position, rules::placement(position), king_evades, proxies),
+          "Logical FEN accepted as a camera baseline for a pawn-shaped queen");
+
+    const auto capture = rules::white_move(position, before, "q6k/8/p7/1p6/4R3/8/8/4K3", proxies);
+    check(capture && chess::uci::moveToUci(*capture) == "d4e4", "Failed to match capture of a proxy");
+    auto after_capture = position;
+    after_capture.makeMove<true>(*capture);
+    check(rules::placement(after_capture) == "q6k/8/q7/1p6/4R3/8/8/4K3",
+          "Capture lost another queen's logical identity");
+    for (const auto& bad : std::vector<std::vector<std::string>>{{"e4","e4"}, {"b5"}, {"i9"}, {""}}) {
+        bool rejected = false;
+        try {
+            rules::proxy_queen_squares(position, bad);
+        } catch (const std::invalid_argument&) {
+            rejected = true;
+        }
+        check(rejected, "Malformed proxy inventory accepted");
+    }
+}
+
 int main(int argc, char** argv) {
     try {
+        test_proxy_queens();
         recognize(chess::constants::STARTPOS, "e2e4");
         recognize("4k3/8/8/8/3p4/2P5/8/4K3 w - - 0 1", "c3d4");
         recognize("4k3/8/8/3pP3/8/8/8/4K3 w - d6 0 2", "e5d6");
