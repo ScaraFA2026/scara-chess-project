@@ -5,21 +5,21 @@ The player moves White. The Jetson Orin Nano observes the board and chooses Blac
 
 ## Physical game readiness
 
-As of November 30, 2026, the printed pieces and their trained classifier are still in preparation. A physical game remains outstanding. Use this list when checking whether the project is finished.
+As of December 1, 2026, the printed pieces and their trained classifier are still in preparation. A physical game remains outstanding. Use this list when checking whether the project is finished.
 
 - [ ] Finish printing the pieces and supply the team's trained ONNX model with its class order and side mapping. Verify recognition with the actual pieces on the D435.
-- [ ] Measure and enter the six piece contact depths from Z home.
-- [ ] Measure the 20 shared tray poses in order.
-- [ ] Count the available Black promotion reserves and measure the pickup poses for the pieces actually loaded. Black can promote to a queen with zero spare queens.
+- [ ] Confirm physical pickup and release for all six provisional piece depths.
+- [ ] Confirm Z at the 22 capture positions T3–T24. Their joint coordinates are recorded.
+- [ ] Confirm the loaded Black reserves and their pickup depths. The queen positions T1 and T2 have measured joint coordinates. Black can promote to a queen with zero spare queens.
 - [ ] Flash the integrated RBT6 image, check clearance carrying the tallest piece across the occupied board, and observe a physical game through setup, White's move, Black's reply and board verification. Exercise physical capture and promotion with the final fixtures.
 
 ## Game configuration
 
 The Jetson [arm configuration](src/scara_chess_game/config/arm.yaml) contains the November 30 rotated-board calibration for all 64 squares. J0 and J1 are output revolutions relative to the physical home reference. Set the following values before playing.
 
-- Under `depth_mm`, enter downward Z contact depths in millimeters for pawn (`p`), knight (`n`), bishop (`b`), rook (`r`), queen (`q`) and king (`k`). The pawn bench test used 117.5 mm. All six game values are open for tuning.
-- Measure the 20 tray positions in drop order and enter each as `[j0_rev, j1_rev, depth_mm]`. Captured White pieces and Black pawns removed for promotion share this tray. The human removes captured Black pieces.
-- Enter Black's queen, rook, bishop and knight reserve positions in pickup order. Leave `promotion_reserves.q` as `[]` for zero spare queens. For one spare queen, enter one measured pose. A `null` entry declares a loaded piece awaiting measurement. Reset the tray and replenish the configured reserves when starting a new game.
+- Under `depth_mm`, enter downward Z contact depths in millimeters for pawn (`p`), knight (`n`), bishop (`b`), rook (`r`), queen (`q`) and king (`k`). The December 1 values are provisional pending physical confirmation.
+- The 22 tray positions T3–T24 are in drop order, each stored as `[j0_rev, j1_rev, depth_mm]`. Captured White pieces and Black pawns removed for promotion share this tray. The human removes captured Black pieces.
+- Enter Black's queen, rook, bishop and knight reserve positions in pickup order. Leave `promotion_reserves.q` as `[]` for zero spare queens. For one or two spare queens use [*T1] or [*T1, *T2] after confirming their contact depths. A `null` entry declares a loaded piece awaiting measurement. Reset the tray and replenish the configured reserves when starting a new game.
 - Supply the trained model and its class mapping using the [vision manifest](src/scara_chess_vision/README.md). The camera must stay fixed after the empty-board lock. The current mount uses H1 in the upper left.
 
 Black uses configured spare queens in order. After the last spare, the arm moves the promoting pawn onto the promotion square and leaves it in play. When the camera verifies the move, OLED1 lists the square under “Pawn plays queen.” The camera continues to recognize the pawn shape and the arm uses pawn contact depth. The rules and Stockfish treat it as a queen. The displayed square follows each verified move until White captures it, earning credit for a queen. Multiple pawn-shaped queens can be in play at once.

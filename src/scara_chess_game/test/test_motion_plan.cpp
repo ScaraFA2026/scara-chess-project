@@ -45,10 +45,10 @@ void proxy_checks(const YAML::Node &tuned_config, const Board &before) {
   check(takes.transfers.size()==2 && takes.after.used_drop==2 &&
         takes.transfers.back()[2]==117.5f && takes.transfers.back()[5]==117.5f &&
         takes.after.proxy_queens==std::set<std::string>{"e1"}, "proxy queen capture");
-  stock.used_drop = 20;
+  stock.used_drop = 22;
   rejects([&]{no_queens.plan(before,"a2b1q","b1","","",stock);});
-  check(stock.used_drop==20 && stock.proxy_queens.empty(), "failed move leaked proxy");
-  check(no_queens.plan(before,"a2a1q","","","",stock).after.used_drop==20,
+  check(stock.used_drop==22 && stock.proxy_queens.empty(), "failed move leaked proxy");
+  check(no_queens.plan(before,"a2a1q","","","",stock).after.used_drop==22,
         "a full tray does not prevent quiet pawn-as-queen promotion");
 
   const Calibration one_queen(YAML::Clone(tuned_config));
@@ -81,7 +81,7 @@ int main(int argc, char **argv) {
   rejects([&]{production.plan(board,"a2b1q","b1","","",{});});
   // Synthetic fixtures only; these coordinates are never deployed as tuning.
   for (auto piece: {"q","r","b","n","k"}) config["depth_mm"][piece]=109.0;
-  for(size_t i=0;i<20;++i) config["drop_slots"][i]=YAML::Load("[0.11, -0.1, 102]");
+  for(size_t i=0;i<22;++i) config["drop_slots"][i]=YAML::Load("[0.11, -0.1, 102]");
   config["promotion_reserves"]["q"][0]=YAML::Load("[0.15, 0.02, 110]");
   Calibration tuned(config);
   Inventory stock; stock.used_drop=4;
@@ -92,9 +92,11 @@ int main(int argc, char **argv) {
   check(tuned.plan(board,"e8g8","","h8","f8",{}).transfers.size()==2,"castle");
   auto ep=tuned.plan(board,"e4d3","d4","","",{});
   check(ep.transfers.size()==2 && ep.after.used_drop==1,"en passant");
-  stock.used_drop=19; rejects([&]{tuned.plan(board,"a2b1q","b1","","",stock);});
-  check(stock.used_drop==19,"partial tray reservation leaked");
-  stock.used_drop=20; rejects([&]{tuned.plan(board,"e4d3","d4","","",stock);});
+  stock.used_drop=21;
+  check(tuned.plan(board,"e4d3","d4","","",stock).after.used_drop==22,"final capture slot");
+  rejects([&]{tuned.plan(board,"a2b1q","b1","","",stock);});
+  check(stock.used_drop==21,"partial tray reservation leaked");
+  stock.used_drop=22; rejects([&]{tuned.plan(board,"e4d3","d4","","",stock);});
   proxy_checks(config,board);
   std::cout<<"calibrated moves, special moves, physical and pawn-shaped queens, inventory and CAN batches passed\n";
 }

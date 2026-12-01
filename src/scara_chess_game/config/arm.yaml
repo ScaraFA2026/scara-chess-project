@@ -66,16 +66,38 @@ squares:
   h7: [0.12849517822265624, 0.025776672363281246]
   h8: [0.10558624267578126, 0.04640533447265625]
 
-# Downward millimetres from Z home. The row test used 117.5 for its pawn.
-# Set each game-piece contact depth after tuning, including the pawn.
-depth_mm: {p: null, n: null, b: null, r: null, q: null, k: null}
+# Provisional absolute contact depths in mm downward from Z home.
+depth_mm: {p: 112, r: 110, n: 107, b: 102, q: 104, k: 96}
 
-# One tray in loading order, for captured White pieces and Black pawns exchanged
-# for a physical reserve. Each pose is [j0_rev, j1_rev, depth_mm].
-drop_slots: [null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null]
-# List each loaded Black reserve in pickup order. [] means zero loaded.
-# A null entry denotes a loaded piece whose pickup pose still needs measuring.
-# After the last physical queen is used, the promoting pawn represents a queen.
+# Session 20261201T080111Z-7e7982f4. Joints are already relative to home.
+# Final field is the off-board contact depth. Null means unmeasured.
+queen_positions:
+  T1: &T1 [0.06022613525390624, 0.025202331542968755, null]
+  T2: &T2 [0.05972686767578125, -0.018262023925781252, null]
+drop_slots:
+  - [0.057706604003906245, 0.004725646972656247, null]  # T3
+  - [0.08342041015625, 0.009379882812499997, null]  # T4
+  - [0.08141723632812499, -0.011121520996093752, null]  # T5
+  - [0.08148315429687499, -0.033358459472656254, null]  # T6
+  - [0.10652404785156248, -0.008977966308593752, null]  # T7
+  - [0.10384490966796874, -0.029381103515625, null]  # T8
+  - [0.10374603271484374, -0.050689697265625, null]  # T9
+  - [0.12931152343750002, -0.0301849365234375, null]  # T10
+  - [0.12652923583984377, -0.05078643798828125, null]  # T11
+  - [0.12714874267578125, -0.0724664306640625, null]  # T12
+  - [0.15098999023437498, -0.0539605712890625, null]  # T13
+  - [0.14894927978515626, -0.073895263671875, null]  # T14
+  - [0.14958099365234373, -0.09686553955078125, null]  # T15
+  - [0.17373474121093752, -0.08186767578125001, null]  # T16
+  - [0.17183807373046872, -0.10162658691406251, null]  # T17
+  - [0.17114501953125, -0.12310974121093751, null]  # T18
+  - [0.19565765380859373, -0.11260040283203124, null]  # T19
+  - [0.19298706054687498, -0.129627685546875, null]  # T20
+  - [0.19636871337890627, -0.15740692138671875, null]  # T21
+  - [0.221710205078125, -0.15077178955078124, null]  # T22
+  - [0.22171600341796877, -0.17321746826171877, null]  # T23
+  - [0.22760284423828125, -0.2040130615234375, null]  # T24
+# Set q to [*T1] or [*T1, *T2] for the physical queens loaded at setup.
 promotion_reserves:
   q: []
   r: [null]

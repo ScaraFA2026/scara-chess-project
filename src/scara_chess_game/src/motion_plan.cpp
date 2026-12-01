@@ -105,7 +105,6 @@ Plan Calibration::plan(const Board &before, const std::string &uci, const std::s
   auto discard = [&](const std::string &s) {
     char p = before.at(s);
     const auto slots = config_["drop_slots"];
-    if (slots.size()!=20) throw std::runtime_error("tray needs 20 linear drop slots");
     auto &index = result.after.used_drop;
     const auto target = slot(slots, index, "tray");
     result.transfers.push_back(transfer(square(s,p),target));
