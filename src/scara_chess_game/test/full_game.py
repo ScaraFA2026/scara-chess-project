@@ -300,7 +300,10 @@ class Game:
         while time.monotonic() < deadline:
             rclpy.spin_once(self.node, timeout_sec=0.005)
             self.firmware_output()
-            check(time.monotonic() - self.last_progress < 20, f'No firmware progress: {self.state} | {self.info}; history {self.history}')
+            if time.monotonic() - self.last_progress >= 20:
+                raise AssertionError(f'No firmware progress: {self.state} | {self.info}; '
+                                     f'history {self.history}; transfers {self.table.records}; '
+                                     f'verified Black moves {self.verified}')
             rclpy.spin_once(self.camera, timeout_sec=0)
             if self.state in OUTCOMES and self.next_verify is None:
                 check(self.bad_setup and self.illegal, 'Missing setup or illegal retry')
@@ -323,6 +326,11 @@ class Game:
                     self.bad_setup = True
                     self.button()
                 elif not setup_pressed:
+                    # A volatile result published before the test observer discovers
+                    # its publishers may be absent from the test's move history.
+                    if not all(self.node.count_publishers(sub.topic_name)
+                               for sub in (self.engine, self.vision)):
+                        continue
                     setup_pressed = True
                     self.button()
             if self.state.startswith('White to move') and not self.waiting_for_white and self.next_verify is None:
