@@ -7,6 +7,7 @@ import cv2
 import numpy as np
 
 from chessboard_detection import detect_board, project, square_name
+from rotation_features import radial_view
 from piece_height import load_calibration, plane_at_height
 
 CROP_SIZE = 96
@@ -87,7 +88,7 @@ class PieceClassifier:
         data = json.loads(path.read_text())
         self.checkpoint_sha256 = data.get("checkpoint_sha256", "")
         self.preprocessing = data.get("preprocessing", "standard")
-        if self.preprocessing not in ("standard", "gated_stretch"):
+        if self.preprocessing not in ("standard", "gated_stretch", "v6_team_rotation"):
             raise ValueError("Unknown model preprocessing: " + str(self.preprocessing))
         self.labels = list(data["piece_classes"])
         if len(self.labels) != 7 or set(self.labels) != set(".pnbrqk"):
@@ -98,15 +99,30 @@ class PieceClassifier:
         self.outputs = [data["piece_logits"], data["team_logit"]]
         self.net = cv2.dnn.readNetFromONNX(str(path.parent / data["model"]))
 
-    def classify(self, batch):
+    def logits(self, batch):
         if self.net is None:
             raise RuntimeError("CNN weights missing")
-        self.net.setInput(gated_stretch(batch) if self.preprocessing == "gated_stretch" else batch)
-        piece, team = self.net.forward(self.outputs)
+        views = batch if self.preprocessing == "standard" else gated_stretch(batch)
+        if self.preprocessing == "v6_team_rotation":
+            scores = []
+            for turns in range(4):
+                rotated = np.rot90(views, turns, axes=(-2, -1))
+                self.net.setInput(np.ascontiguousarray(rotated))
+                scores.append(self.net.forward(self.outputs[0]))
+            piece = sum(scores) / 4
+            self.net.setInput(np.stack([radial_view(gray) for gray in batch[:, 0]])[:, None])
+            team = self.net.forward(self.outputs[1])
+        else:
+            self.net.setInput(views)
+            piece, team = self.net.forward(self.outputs)
         if piece.shape != (64, 7) or team.size != 64:
             raise ValueError("CNN must return 64x7 piece logits and 64 team logits")
         if not (np.isfinite(piece).all() and np.isfinite(team).all()):
             raise ValueError("CNN returned invalid logits")
+        return piece, team
+
+    def classify(self, batch):
+        piece, team = self.logits(batch)
         white = (team.reshape(64) >= 0) == (self.positive == "white")
         return [self.labels[i].upper() if w else self.labels[i]
                 for i, w in zip(piece.argmax(axis=1), white)]

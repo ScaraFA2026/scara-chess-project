@@ -13,7 +13,7 @@ def generate_launch_description():
         DeclareLaunchArgument('can_interface', default_value='can0', description='SocketCAN FD interface'),
         DeclareLaunchArgument('arm_config', default_value=config, description='Calibrated joint positions and contact depths'),
         DeclareLaunchArgument('preview_port', default_value='8765', description='Loopback inference viewer, 0 disables'),
-        DeclareLaunchArgument('model_manifest', default_value=os.path.expanduser('~/.local/share/scara-chess/v6-lighting/model.json'), description='JSON metadata for the trained ONNX classifier'),
+        DeclareLaunchArgument('model_manifest', default_value=os.path.expanduser('~/.local/share/scara-chess/v6-team-rotation/model.json'), description='JSON metadata for the trained ONNX classifier'),
         Node(package='scara_chess_io', executable='pcb_node', output='screen',
              parameters=[{'can_interface': LaunchConfiguration('can_interface')}]),
         Node(package='scara_chess_vision', executable='vision_node', output='screen',
