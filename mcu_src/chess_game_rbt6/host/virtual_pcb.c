@@ -20,7 +20,7 @@
 #include <unistd.h>
 
 static int can_socket;
-static bool button;
+static bool button, encoder_button;
 static void die(const char *what)
 {
     perror(what);
@@ -87,6 +87,12 @@ bool board_send(unsigned id, const uint8_t *data, unsigned length)
 void board_init(void) {}
 void board_tick(void) {}
 int board_detents(void) { return 0; }
+bool board_encoder_pressed(void)
+{
+    bool pressed=encoder_button;
+    encoder_button=false;
+    return pressed;
+}
 bool board_pressed(void)
 {
     bool pressed=button;
@@ -134,6 +140,7 @@ int main(void)
             if (size==0) break;
             if (size<0) { if(errno==EINTR) continue; die("stdin"); }
             if (memchr(keys,'b',(size_t)size)) button=true;
+            if (memchr(keys,'n',(size_t)size)) encoder_button=true;
         }
         if ((fd[0].revents|fd[1].revents)&(POLLERR|POLLNVAL)) {
             fprintf(stderr,"Invalid test transport\n");

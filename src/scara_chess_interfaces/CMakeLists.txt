@@ -5,6 +5,7 @@ find_package(rosidl_default_generators REQUIRED)
 rosidl_generate_interfaces(${PROJECT_NAME}
   "msg/VisionRequest.msg"
   "msg/Observation.msg"
+  "msg/ReviewRequest.msg"
   "msg/PcbMessage.msg"
   "msg/RulesRequest.msg"
   "msg/RulesResult.msg"

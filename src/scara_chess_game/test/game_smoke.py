@@ -17,11 +17,12 @@ from rclpy.qos import DurabilityPolicy, QoSProfile
 import yaml
 
 from scara_chess_interfaces.msg import (
-    EngineRequest, EngineResult, Observation, PcbMessage, VisionRequest,
+    EngineRequest, EngineResult, Observation, PcbMessage, ReviewRequest, VisionRequest,
 )
 
 CONNECT, BOARD_LOCKED, USER_TURN, ILLEGAL, BAD_SETUP, MOVE, _, FAULT, METRICS = range(1, 10)
 SETUP, END_TURN, DONE = range(1, 4)
+NEW_GAME_BUTTON, NEW_GAME = 5, 10
 START = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR'
 E4 = 'rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR'
 ELO = 1550
@@ -52,6 +53,7 @@ class Probe:
         self.vision = node.create_publisher(Observation, 'chess/vision/result', 10)
         self.observe(PcbMessage, 'chess/pcb/command')
         self.observe(VisionRequest, 'chess/vision/request')
+        self.observe(ReviewRequest, 'chess/vision/review')
         self.observe(EngineRequest, 'chess/engine/request')
         self.observe(EngineResult, 'chess/engine/result')
         self.observe(Observation, 'chess/before',
@@ -134,8 +136,11 @@ def scenario(config, config_path, mismatched_final):
         require(retry_id != initial_lock.id, 'Lock retry reused the failed frame ID')
         probe.command(BOARD_LOCKED)
         probe.button(SETUP, struct.pack('<H', ELO))
-        probe.capture(E4)  # Legal position, but not the starting arrangement.
+        setup_id = probe.capture(E4)  # Legal position, but not the starting arrangement.
         probe.command(BAD_SETUP)
+        review = probe.take('chess/vision/review')
+        require((review.id, review.reason, review.expected_placement) ==
+                (setup_id, 'incorrect_setup', START), 'Wrong setup review')
         probe.button(SETUP, struct.pack('<H', ELO))
         probe.capture(START)
         probe.metrics(1)
@@ -144,6 +149,9 @@ def scenario(config, config_path, mismatched_final):
         probe.button(END_TURN)
         rejected_id = probe.capture(START)
         probe.command(ILLEGAL)
+        review = probe.take('chess/vision/review')
+        require((review.id, review.reason, review.expected_placement) ==
+                (rejected_id, 'unmatched_white_move', ''), 'Wrong White move review')
         baseline = probe.take('chess/before')
         require((baseline.id, baseline.placement) == (rejected_id, START), 'Incorrect initial baseline')
         probe.button(END_TURN)
@@ -173,14 +181,17 @@ def scenario(config, config_path, mismatched_final):
         probe.quiet('chess/vision/request', 'chess/pcb/command')
         probe.accept(move)
         final_placement = engine.fen.split()[0]
-        probe.capture(E4 if mismatched_final else final_placement)
+        verify_id = probe.capture(E4 if mismatched_final else final_placement)
         if mismatched_final:
             for board in (E4, final_placement):
                 fault = probe.command(FAULT)
                 require(bytes(fault.data) == bytes([10]), 'Wrong board-verification fault')
+                review = probe.take('chess/vision/review')
+                require((review.id, review.reason, review.expected_placement) ==
+                        (verify_id, 'position_mismatch', final_placement), 'Wrong Black move review')
                 probe.quiet('chess/pcb/command', 'chess/vision/request', 'chess/engine/request')
                 probe.button(END_TURN)
-                probe.capture(board)
+                verify_id = probe.capture(board)
         probe.metrics(2)
         probe.command(USER_TURN)
         probe.button(END_TURN)
@@ -189,6 +200,16 @@ def scenario(config, config_path, mismatched_final):
         next_baseline = probe.take('chess/before')
         require((next_baseline.id, next_baseline.placement) == (next_id, final_placement),
                 'Black move was not committed as the next white baseline')
+        probe.button(NEW_GAME_BUTTON)
+        probe.command(NEW_GAME)
+        probe.quiet('chess/vision/request', 'chess/pcb/command')
+        probe.button(SETUP, struct.pack('<H', ELO))
+        probe.capture(final_placement)
+        probe.command(BAD_SETUP)
+        probe.button(SETUP, struct.pack('<H', ELO))
+        probe.capture(START)
+        probe.metrics(1)
+        probe.command(USER_TURN)
         print(f'White e2e4, Stockfish {engine.uci}, camera verification '
               f'{"passed after button retry" if mismatched_final else "passed"}', flush=True)
 

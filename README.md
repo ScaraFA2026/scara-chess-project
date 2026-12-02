@@ -52,7 +52,7 @@ The preview runs on Jetson loopback port 8765. The script opens RViz on a graphi
 
 To apply local tuning without rebuilding, pass `arm_config:=/absolute/path/to/arm.yaml` to the launch command. Close the bench camera preview before launch. Leave the board empty until OLED3 reports the board lock. Place all pieces, choose the engine Elo with the knob, then press Button 1. OLED3 announces White's turn. After each White move, press the same button. If OLED3 reports an illegal move, correct the board and press it again.
 
-The orchestrator saves a camera-confirmed baseline before enabling White. The rules node compares the next observation against legal successors of the committed position. Stockfish receives the full UCI history. After Black moves, the Jetson verifies the observed position and updates the turn, captured-piece counts and move number. A mismatch pauses verification. Check the physical position and press Button 1 to take a fresh image. Once it matches, play continues from the same move. A fresh launch starts a new game from the initial arrangement.
+The orchestrator saves a camera-confirmed baseline before enabling White. The rules node compares the next observation against legal successors of the committed position. Stockfish receives the full UCI history. After Black moves, the Jetson verifies the observed position and updates the turn, captured-piece counts and move number. A mismatch pauses verification. Check the physical position and press Button 1 to take a fresh image. Once it matches, play continues from the same move. After the initial board lock, press the rotary encoder while the arm is idle to return to new-game setup. The camera keeps its grid. Restore the starting pieces, clear the capture tray, restore the promotion reserves, select Elo, then press Button 1. Latched arm faults still require hardware recovery. A fresh launcher process requires a new board lock.
 
 ## Follow one physical game
 
@@ -78,9 +78,9 @@ Use standard identifiers with bit-rate switching. The frame header is `[2, opcod
 
 | CAN ID | Direction | Message |
 | --- | --- | --- |
-| 0x350 | Jetson → PCB | CONNECT (1), BOARD_LOCKED (2), USER_TURN (3), ILLEGAL (4), BAD_SETUP (5), MOVE (6), GAME_OVER (7), FAULT (8), METRICS (9) |
+| 0x350 | Jetson → PCB | CONNECT (1), BOARD_LOCKED (2), USER_TURN (3), ILLEGAL (4), BAD_SETUP (5), MOVE (6), GAME_OVER (7), FAULT (8), METRICS (9), NEW_GAME (10) |
 | 0x351 | PCB → Jetson | Command ACK |
-| 0x352 | PCB → Jetson | SETUP (1, selected Elo), END_TURN (2), DONE (3, originating MOVE sequence), FAULT (4, fault code) |
+| 0x352 | PCB → Jetson | SETUP (1, selected Elo), END_TURN (2), DONE (3, originating MOVE sequence), FAULT (4, fault code), NEW_GAME (5, encoder press) |
 | 0x353 | Jetson → PCB | Event ACK |
 
 Each MOVE transfer contains seven little-endian float32 values in this order: pickup J0, pickup J1, pickup depth, placement J0, placement J1, placement depth and wrist rotation in degrees. The wrist command is CCW-positive, `360 × (ΔJ0 + ΔJ1)`. A single transfer occupies 32 bytes including the header. Two transfers occupy 64 bytes including four trailing zero bytes. The PCB raises Z, unwinds and homes before reporting DONE. The selected CAN IDs keep game messages off the servo destination addresses. [moteus addressing](https://mjbots.github.io/moteus/protocol/can/#can-id)

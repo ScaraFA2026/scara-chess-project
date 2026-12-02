@@ -4,6 +4,7 @@
 #include <scara_chess_interfaces/msg/engine_request.hpp>
 #include <scara_chess_interfaces/msg/engine_result.hpp>
 #include <scara_chess_interfaces/msg/observation.hpp>
+#include <scara_chess_interfaces/msg/review_request.hpp>
 #include <scara_chess_interfaces/msg/pcb_message.hpp>
 #include <scara_chess_interfaces/msg/rules_request.hpp>
 #include <scara_chess_interfaces/msg/rules_result.hpp>
@@ -19,8 +20,8 @@
 using namespace std::chrono_literals;
 namespace msg = scara_chess_interfaces::msg;
 namespace {
-enum Command : uint8_t { Connect=1, BoardLocked, UserTurn, Illegal, BadSetup, Move, GameOver, Fault, Metrics };
-enum Event : uint8_t { Setup=1, EndTurn, Done, DeviceFault };
+enum Command : uint8_t { Connect=1, BoardLocked, UserTurn, Illegal, BadSetup, Move, GameOver, Fault, Metrics, NewGame };
+enum Event : uint8_t { Setup=1, EndTurn, Done, DeviceFault, NewGameButton };
 enum class Phase { Starting, Locking, WaitForBoard, SetupButton, SetupCapture, SetupCheck, WhiteButton,
                    WhiteCapture, WhiteCheck, Thinking, Motion, Verify, VerifyButton, Finished, Stopped };
 uint16_t u16(const std::vector<uint8_t> &v) {
@@ -33,9 +34,11 @@ class Orchestrator : public rclcpp::Node {
   template<class T> using Pub = typename rclcpp::Publisher<T>::SharedPtr;
   using Pcb = msg::PcbMessage;
   Phase phase_ = Phase::Starting;
+  bool board_locked_ = false;
   Pub<Pcb> command_;
   Pub<msg::VisionRequest> vision_;
   Pub<msg::Observation> before_, after_;
+  Pub<msg::ReviewRequest> review_;
   Pub<msg::RulesRequest> rules_;
   Pub<msg::EngineRequest> engine_;
   std::vector<rclcpp::SubscriptionBase::SharedPtr> subs_;
@@ -105,6 +108,18 @@ class Orchestrator : public rclcpp::Node {
     if (e.opcode==DeviceFault && e.data.size()==1) {
       stop(e.data[0],"fault reported by STM32",false); return;
     }
+    if (e.opcode==NewGameButton && e.data.empty() && board_locked_) {
+      // The idle PCB gated motion when the encoder was pressed. Ignore results
+      // and acknowledgments still in flight from the previous game.
+      ++request_id_;
+      pending_.reset(); on_accept_={}; early_.clear();
+      history_.clear(); fen_.clear(); baseline_.clear(); physical_.clear();
+      captures_={}; inventory_={}; plan_={}; black_=msg::EngineResult();
+      move_sequence_=0; batch_start_=0;
+      phase_=Phase::SetupButton;
+      send(NewGame,{});
+      return;
+    }
     if (phase_==Phase::Stopped || phase_==Phase::Finished) return;
     // Events and command ACKs use separate ROS topics and may arrive out of order.
     if (pending_) {
@@ -123,6 +138,11 @@ class Orchestrator : public rclcpp::Node {
       else capture(Phase::Verify);
     }
   }
+  void request_review(uint32_t id, const std::string &reason, const std::string &expected) {
+    msg::ReviewRequest request;
+    request.id=id; request.reason=reason; request.expected_placement=expected;
+    review_->publish(request);
+  }
   void observation(const msg::Observation &o) {
     if (o.id!=request_id_) return;
     if (phase_!=Phase::Locking && phase_!=Phase::SetupCapture &&
@@ -135,12 +155,14 @@ class Orchestrator : public rclcpp::Node {
     }
     if (!o.error.empty()) { stop(6,o.error); return; }
     if (phase_==Phase::Locking) {
+      board_locked_=true;
       phase_=Phase::SetupButton; send(BoardLocked,{}); return;
     }
     physical_=placement(o.placement);
     if (phase_==Phase::Verify) {
       const auto expected=scara::physical_placement(black_.fen,plan_.after.proxy_queens);
       if (physical_!=expected) {
+        request_review(o.id,"position_mismatch",expected);
         RCLCPP_WARN(get_logger(),"Position mismatch after %s. Expected %s, saw %s. Press Button 1 to recheck.",
                     black_.uci.c_str(),expected.c_str(),physical_.c_str());
         phase_=Phase::VerifyButton;
@@ -196,6 +218,8 @@ class Orchestrator : public rclcpp::Node {
     if ((!initial && phase_!=Phase::WhiteCheck) || r.id!=request_id_ || r.initial!=initial) return;
     if (!r.error.empty()) { stop(9,r.error); return; }
     if (!r.legal) {
+      request_review(r.id,initial ? "incorrect_setup" : "unmatched_white_move",
+                     initial ? "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR" : "");
       RCLCPP_INFO(get_logger(), "%s", initial ? "Incorrect starting setup" : "No legal White move matches the board");
       phase_=initial?Phase::SetupButton:Phase::WhiteButton;
       send(initial?BadSetup:Illegal,{}); return;
@@ -241,6 +265,7 @@ public:
     catch (const std::exception &e) { calibration_error_=e.what(); }
     command_=create_publisher<Pcb>("chess/pcb/command",10);
     vision_=create_publisher<msg::VisionRequest>("chess/vision/request",10);
+    review_=create_publisher<msg::ReviewRequest>("chess/vision/review",10);
     const auto latched=rclcpp::QoS(1).reliable().transient_local();
     before_=create_publisher<msg::Observation>("chess/before",latched);
     after_=create_publisher<msg::Observation>("chess/after",latched);

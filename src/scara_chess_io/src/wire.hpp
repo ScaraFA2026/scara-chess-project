@@ -38,7 +38,7 @@ inline std::optional<canfd_frame> command(uint8_t op, uint16_t seq,
   size_t n = payload.size();
   uint8_t length;
   switch (op) {
-    case 1: case 2: case 3: case 4: case 5:
+    case 1: case 2: case 3: case 4: case 5: case 10:
       if (n != 0) return {};
       length = 4;
       break;
@@ -70,7 +70,7 @@ inline bool valid_event(const canfd_frame &f) {
   if (f.can_id != event_id || !valid_header(f)) return false;
   switch (f.data[1]) {
     case 1: case 3: return f.len == 6;  // SETUP(Elo), DONE(MOVE seq)
-    case 2: return f.len == 4;          // END_TURN
+    case 2: case 5: return f.len == 4;  // END_TURN, NEW_GAME
     case 4: return f.len == 5;          // FAULT(code)
     default: return false;
   }

@@ -6,7 +6,7 @@
 
 typedef struct { uint8_t data[64]; unsigned id, length; } Frame;
 static Frame incoming, command_ack, event;
-static bool pressed, tx_blocked;
+static bool pressed, encoder_pressed, tx_blocked;
 static int detents;
 static uint32_t now;
 static unsigned starts, arm_polls;
@@ -20,6 +20,7 @@ void board_init(void) {}
 void board_tick(void) {}
 uint32_t board_now(void) { return now; }
 bool board_pressed(void) { bool edge=pressed; pressed=false; return edge; }
+bool board_encoder_pressed(void) { bool edge=encoder_pressed; encoder_pressed=false; return edge; }
 int board_detents(void) { int n=detents; detents=0; return n; }
 bool board_receive(unsigned *id, uint8_t *p, unsigned *len)
 {
@@ -84,6 +85,7 @@ int main(void)
     reset(ARM_IDLE);
     assert(strstr(shown_info,"not connected"));
     button(); assert(!event.length);
+    encoder_pressed=true; game_poll(); assert(!event.length);
     submit(cmd(CMD_USER_TURN,5,4),ACK_FAULT);
     submit(cmd(CMD_CONNECT,65533,4),ACK_OK);
     submit(cmd(CMD_BOARD_LOCKED,65534,4),ACK_OK);
@@ -112,6 +114,7 @@ int main(void)
     tx_blocked=false; game_poll(); assert(arm_polls>polled && starts==1);
     assert(accepted[1].pick.depth==99 && accepted[1].place.depth==120 && accepted[1].rotation==50.4f);
     submit(m,ACK_OK); assert(starts==1);
+    encoder_pressed=true; game_poll(); assert(game.screen==ROBOT && game.moving);
     Frame altered=m; altered.data[4]^=1; submit(altered,ACK_INVALID);
     submit(cmd(CMD_CONNECT,100,4),ACK_BUSY); assert(game.screen==ROBOT);
     now+=240000; game_poll(); assert(game.moving);
@@ -134,6 +137,9 @@ int main(void)
     submit(cmd(CMD_USER_TURN,7,4),ACK_OK); assert(strstr(shown_state,"White to move"));
     Frame end=cmd(CMD_GAME_OVER,8,5); end.data[4]=3; submit(end,ACK_OK); assert(!strcmp(shown_state,"Draw"));
     button(); assert(!game.pending);
+    encoder_pressed=true; game_poll(); assert(game.screen==NEW_GAME_WAIT && event.data[1]==EVT_NEW_GAME);
+    ack_event(); submit(cmd(CMD_NEW_GAME,9,4),ACK_OK);
+    assert(game.screen==SETUP && game.move==1 && game.taken[6]==0 && game.board_locked);
     reset(ARM_Z_FAULT);
     submit(cmd(CMD_CONNECT,11,4),ACK_OK);
     assert(event.data[1]==EVT_FAULT && event.data[4]==ERR_Z && strstr(shown_info,"Z-axis"));
@@ -157,6 +163,7 @@ int main(void)
         assert(event.data[1]==EVT_FAULT && event.data[4]==(interrupted?ERR_POSITION:ERR_QDD));
         assert(strstr(shown_info,interrupted?"mismatch":"controller fault"));
         ack_event(); button(); assert(!game.pending);
+        encoder_pressed=true; game_poll(); assert(game.screen==FAILED && !game.pending);
     }
     reset(ARM_IDLE);
     submit(cmd(CMD_CONNECT,1,4),ACK_OK);

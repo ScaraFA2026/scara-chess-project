@@ -25,3 +25,9 @@ The unchanged bench preview, camera calibration, and board-geometry helpers are 
 ```bash
 python3 tools/chessboard_detection.py --top-left h1
 ```
+
+## Reviewing game captures
+
+Rejected setup checks, unmatched White moves and post-robot position mismatches automatically save the corresponding camera frame in `~/.local/share/scara-chess/training-review/` on the Jetson. Each completed ZIP contains an unannotated PNG, 64 color crops named by square, and metadata with the observation ID, time, session, camera grid, model checkpoint, prediction and available expected position. For an unmatched White move, the intended position is unknown.
+
+The project Mac pulls completed archives every 30 seconds while logged in and connected, into `~/scara-vision-lab/exports/jetson_review/inbox/`. Review the actual pieces before labeling crops for training. The expected position describes the game state and can differ from the physical board.

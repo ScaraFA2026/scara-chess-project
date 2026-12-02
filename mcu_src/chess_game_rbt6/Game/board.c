@@ -11,8 +11,8 @@ static volatile bool ready;
 static unsigned previous_ab;
 static int partial;
 static volatile int detents;
-static bool btn_sample, btn_stable;
-static uint32_t changed;
+typedef struct { bool sample, stable; uint32_t changed; } Button;
+static Button turn_button, encoder_button;
 
 static unsigned read_ab(void)
 {
@@ -30,7 +30,8 @@ void board_init(void)
     GPIO_InitTypeDef gpio = {.Pin=ROT_A_GPIO_Pin|ROT_B_GPIO_Pin,.Mode=GPIO_MODE_INPUT,.Pull=GPIO_PULLUP};
     HAL_GPIO_Init(GPIOB, &gpio);
     previous_ab = read_ab();
-    btn_sample = btn_stable = HAL_GPIO_ReadPin(BUTTON1_GPIO_Port, BUTTON1_Pin) == GPIO_PIN_RESET;
+    turn_button.sample = turn_button.stable = HAL_GPIO_ReadPin(BUTTON1_GPIO_Port, BUTTON1_Pin) == GPIO_PIN_RESET;
+    encoder_button.sample = encoder_button.stable = HAL_GPIO_ReadPin(ROT_BTN_GPIO_Port, ROT_BTN_Pin) == GPIO_PIN_RESET;
     ready = true;
 }
 void board_tick(void)
@@ -56,15 +57,17 @@ int board_detents(void)
     __set_PRIMASK(mask);
     return change;
 }
-bool board_pressed(void)
+static bool press_edge(Button *button, GPIO_TypeDef *port, uint16_t pin)
 {
-    bool pressed = HAL_GPIO_ReadPin(BUTTON1_GPIO_Port, BUTTON1_Pin) == GPIO_PIN_RESET;
+    bool pressed = HAL_GPIO_ReadPin(port, pin) == GPIO_PIN_RESET;
     uint32_t now = HAL_GetTick();
-    if (pressed != btn_sample) { btn_sample = pressed; changed = now; }
-    if (pressed == btn_stable || now-changed < 20) return false;
-    btn_stable = pressed;
+    if (pressed != button->sample) { button->sample = pressed; button->changed = now; }
+    if (pressed == button->stable || now-button->changed < 20) return false;
+    button->stable = pressed;
     return pressed;
 }
+bool board_pressed(void) { return press_edge(&turn_button,BUTTON1_GPIO_Port,BUTTON1_Pin); }
+bool board_encoder_pressed(void) { return press_edge(&encoder_button,ROT_BTN_GPIO_Port,ROT_BTN_Pin); }
 bool board_receive(unsigned *id, uint8_t *data, unsigned *length)
 {
     static const uint8_t lengths[] = {0,1,2,3,4,5,6,7,8,12,16,20,24,32,48,64};

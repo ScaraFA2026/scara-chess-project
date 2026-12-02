@@ -3,6 +3,7 @@
 
 from pathlib import Path
 import sys
+import time
 
 # Colcon symlink installs the helper modules beside this executable.
 sys.path.insert(0, str(Path(__file__).absolute().parent))
@@ -10,11 +11,12 @@ sys.path.insert(0, str(Path(__file__).absolute().parent))
 import rclpy
 from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
-from scara_chess_interfaces.msg import Observation, VisionRequest
+from scara_chess_interfaces.msg import Observation, ReviewRequest, VisionRequest
 
 from sensor_msgs.msg import Image
 from inference_preview import InferencePreview
 from camera_preview import ContinuousRGB
+from training_review import ReviewQueue
 from vision_processing import BoardNotVisible, PieceClassifier, crop_batch, fen_placement, lock_marker_plane
 
 
@@ -33,6 +35,9 @@ class VisionNode(Node):
         self.classifier = None
         self.result = self.create_publisher(Observation, "chess/vision/result", 10)
         self.create_subscription(VisionRequest, "chess/vision/request", self.on_request, 10)
+        self.review = ReviewQueue(self.declare_parameter("review_directory", str(
+            Path.home() / ".local/share/scara-chess/training-review")).value)
+        self.create_subscription(ReviewRequest, "chess/vision/review", self.on_review, 10)
 
         port = self.declare_parameter("preview_port", 0).value
         self.preview = InferencePreview(port) if port else None
@@ -81,6 +86,13 @@ class VisionNode(Node):
     def value(self, parameter):
         return self.get_parameter(parameter).value
 
+    def on_review(self, request):
+        try:
+            path = self.review.save(request)
+            self.get_logger().info(f"Saved {request.reason} for review: {path.name}")
+        except Exception as error:
+            self.get_logger().error(f"Could not archive observation {request.id}: {error}")
+
     def on_request(self, request):
         response = Observation()
         response.id = request.id
@@ -95,7 +107,10 @@ class VisionNode(Node):
                 if self.marker_plane is None:
                     raise RuntimeError("Board lock required")
                 frame = self.camera.fresh_frame()
+                captured_at = time.time()
                 response.placement = self.classify_frame(frame)
+                self.review.remember(request.id, frame, self.marker_plane, self.value("top_left"),
+                                     response.placement, self.classifier.checkpoint_sha256, captured_at)
         except BoardNotVisible as error:
             response.retryable_lock = True
             response.error = str(error)

@@ -1,12 +1,37 @@
 from pathlib import Path
+import json
 import time
+from types import SimpleNamespace
+from zipfile import ZipFile
 
 import cv2
 import numpy as np
 import pytest
 from camera_preview import ContinuousRGB
+from training_review import ReviewQueue
 
 from vision_processing import BoardNotVisible, PieceClassifier, crop_batch, fen_placement, lock_marker_plane
+
+
+def test_review_saves_matching_observation_before_later_frames(tmp_path):
+    queue = ReviewQueue(tmp_path)
+    frame = np.zeros((768, 768, 3), dtype=np.uint8)
+    frame[:96, :96] = [23, 51, 198]
+    plane = np.diag([96., 96., 1.])
+    for request_id, image in ((8, frame), (9, np.zeros_like(frame))):
+        queue.remember(request_id, image, plane, "h1", "8/8/8/8/8/8/8/8", "checkpoint", 12.5)
+    request = SimpleNamespace(id=8, reason="unmatched_white_move", expected_placement="")
+    archive = queue.save(request)
+    assert queue.save(request) == archive
+    assert list(tmp_path.iterdir()) == [archive]
+    with ZipFile(archive) as saved:
+        assert len(saved.namelist()) == 66
+        meta = json.loads(saved.read("metadata.json"))
+        assert meta["request_id"] == 8 and meta["expected_placement"] is None
+        assert meta["label_status"] == "unreviewed"
+        for name, expected in (("frame.png", frame), ("squares/h1.png", frame[:96, :96])):
+            image = cv2.imdecode(np.frombuffer(saved.read(name), np.uint8), cv2.IMREAD_COLOR)
+            np.testing.assert_array_equal(image, expected)
 
 
 def test_continuous_camera_delivers_new_frames_and_releases_once(monkeypatch):

@@ -31,11 +31,14 @@ def lock_marker_plane(frame, calibration, square_mm, marker_mm):
     return plane
 
 
-def crop_batch(frame, marker_to_image):
-    # Warp the raw BGR image once, before drawing any labels or splitting it.
+def rectify_board(frame, marker_to_image):
     size = 8 * CROP_SIZE
     transform = np.diag([CROP_SIZE, CROP_SIZE, 1.0]) @ np.linalg.inv(marker_to_image)
-    rectified = cv2.warpPerspective(frame, transform, (size, size), flags=cv2.INTER_LINEAR)
+    return cv2.warpPerspective(frame, transform, (size, size), flags=cv2.INTER_LINEAR)
+
+
+def crop_batch(frame, marker_to_image):
+    rectified = rectify_board(frame, marker_to_image)
     gray = cv2.cvtColor(rectified.astype(np.float32) / 255.0, cv2.COLOR_BGR2GRAY)
     squares = gray.reshape(8, CROP_SIZE, 8, CROP_SIZE).transpose(0, 2, 1, 3)
     return np.ascontiguousarray(squares.reshape(64, 1, CROP_SIZE, CROP_SIZE),
@@ -77,10 +80,12 @@ class PieceClassifier:
     def __init__(self, manifest):
         self.net = None
         self.preprocessing = "standard"
+        self.checkpoint_sha256 = ""
         if not manifest:
             return
         path = Path(manifest)
         data = json.loads(path.read_text())
+        self.checkpoint_sha256 = data.get("checkpoint_sha256", "")
         self.preprocessing = data.get("preprocessing", "standard")
         if self.preprocessing not in ("standard", "gated_stretch"):
             raise ValueError("Unknown model preprocessing: " + str(self.preprocessing))

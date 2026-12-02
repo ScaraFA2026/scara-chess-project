@@ -11,7 +11,7 @@ static const char *const errors[] = {
 };
 static const char *const titles[] = {"Waiting for Jetson", "Locating board", "Set Elo and pieces. Press Button 1",
     "Checking board setup", "White to move. Press Button 1 when done", "Checking white move",
-    "Robot to move", "Game over", "Game stopped", "Board position mismatch", "Checking board position"};
+    "Robot to move", "Game over", "Game stopped", "Board position mismatch", "Checking board position", "New game"};
 static struct {
     Screen screen;
     const char *info, *outcome, *latched_info;
@@ -19,7 +19,7 @@ static struct {
     uint8_t taken[10], arm_fault;
     char queen_pawn_squares[8 * 3 + 1];
     uint16_t move, tx_seq, active_move, connect_seq;
-    bool connected, dirty, moving, probing, pending, late, can_ready, move_armed;
+    bool connected, dirty, moving, probing, pending, late, can_ready, move_armed, board_locked;
     uint8_t ack_retry[5], queued_op, queued_len;
     uint16_t queued_value;
     bool retrying_ack;
@@ -100,11 +100,13 @@ static ArmPose decode_pose(const uint8_t *p)
 static uint8_t command(const uint8_t *p, unsigned len)
 {
     uint16_t seq = read_u16(p+2);
+    if (game.screen==NEW_GAME_WAIT && p[1]!=CMD_NEW_GAME && p[1]!=CMD_CONNECT) return ACK_BUSY;
     switch (p[1]) {
     case CMD_CONNECT:
         if (len != 4) return ACK_INVALID;
         if (game.moving) return ACK_BUSY;
         game.connected = true;
+        game.board_locked = false;
         game.connect_seq = seq;
         game.pending = game.late = false;
         game.queued_op = 0;
@@ -154,7 +156,17 @@ static uint8_t command(const uint8_t *p, unsigned len)
     case CMD_BOARD_LOCKED:
         if (len != 4) return ACK_INVALID;
         if (game.screen != LOCKING) return ACK_BUSY;
+        game.board_locked = true;
         display(SETUP,"Board detected. Place the pieces.");
+        return ACK_OK;
+    case CMD_NEW_GAME:
+        if (len != 4) return ACK_INVALID;
+        if (game.arm_fault) return ACK_FAULT;
+        if (game.screen!=NEW_GAME_WAIT || !game.board_locked || game.moving) return ACK_BUSY;
+        game.move = 1;
+        memset(game.taken,0,sizeof game.taken);
+        game.queen_pawn_squares[0]='\0';
+        display(SETUP,"New game. Set up pieces and trays.");
         return ACK_OK;
     case CMD_BAD_SETUP:
         if (len != 4) return ACK_INVALID;
@@ -311,6 +323,11 @@ void game_poll(void)
         int next = (int)game.elo + change*50;
         game.elo = (unsigned)(next<1350 ? 1350 : next>2850 ? 2850 : next);
         game.dirty = true;
+    }
+    if (board_encoder_pressed() && game.board_locked && !game.arm_fault && !game.moving &&
+        !game.probing && game.screen!=NEW_GAME_WAIT) {
+        display(NEW_GAME_WAIT,"Waiting for Jetson");
+        send_event(EVT_NEW_GAME,4,0);
     }
     if (board_pressed() && !game.pending) {
         if (game.screen==SETUP) {
