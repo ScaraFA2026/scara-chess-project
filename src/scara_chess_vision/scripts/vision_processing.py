@@ -36,10 +36,10 @@ def crop_batch(frame, marker_to_image):
     size = 8 * CROP_SIZE
     transform = np.diag([CROP_SIZE, CROP_SIZE, 1.0]) @ np.linalg.inv(marker_to_image)
     rectified = cv2.warpPerspective(frame, transform, (size, size), flags=cv2.INTER_LINEAR)
-    gray = cv2.cvtColor(rectified, cv2.COLOR_BGR2GRAY)
+    gray = cv2.cvtColor(rectified.astype(np.float32) / 255.0, cv2.COLOR_BGR2GRAY)
     squares = gray.reshape(8, CROP_SIZE, 8, CROP_SIZE).transpose(0, 2, 1, 3)
     return np.ascontiguousarray(squares.reshape(64, 1, CROP_SIZE, CROP_SIZE),
-                                dtype=np.float32) / 255.0
+                                dtype=np.float32)
 
 
 def fen_placement(pieces, top_left):

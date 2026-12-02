@@ -28,6 +28,8 @@ typedef struct {
     OledPin dc;                    /* shared by all displays */
     OledPin reset;                 /* active low, shared by all displays */
     uint32_t timeout_ms;           /* per HAL_SPI_Transmit; must be > 0 */
+    bool rotate_180;               /* upside-down mounting */
+    uint8_t active_mask;          /* bit per OledId, zero enables all for legacy callers */
 } OledConfig;
 struct OledBank;
 

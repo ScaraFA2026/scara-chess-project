@@ -1,4 +1,5 @@
 #include "wire.hpp"
+#include "fdcanusb.hpp"
 
 #include <linux/can/raw.h>
 #include <net/if.h>
@@ -23,6 +24,7 @@ class PcbNode : public rclcpp::Node {
  public:
   PcbNode() : Node("pcb_node") {
     interface_ = declare_parameter<std::string>("can_interface", "can0");
+    usb_ = interface_.rfind("/dev/", 0) == 0;
     ack_ = create_publisher<Msg>("chess/pcb/ack", 20);
     event_ = create_publisher<Msg>("chess/pcb/event", 20);
     command_ = create_subscription<Msg>("chess/pcb/command", 20,
@@ -39,6 +41,12 @@ class PcbNode : public rclcpp::Node {
   }
 
   bool open_bus() {
+    if (usb_) {
+      serial_line_.clear();
+      discard_line_ = false;
+      socket_ = fdcanusb::open_device(interface_);
+      return socket_ >= 0;
+    }
     unsigned index = if_nametoindex(interface_.c_str());
     if (!index) return false;
     socket_ = socket(PF_CAN, SOCK_RAW | SOCK_NONBLOCK | SOCK_CLOEXEC, CAN_RAW);
@@ -60,6 +68,14 @@ class PcbNode : public rclcpp::Node {
 
   bool transmit(const canfd_frame &f) {
     if (socket_ < 0) return false;
+    if (usb_) {
+      const auto line = fdcanusb::command(f);
+      if (write(socket_, line.data(), line.size()) == static_cast<ssize_t>(line.size())) return true;
+      // Terminate a partial command. Its PCB ACK deadline still applies.
+      (void)write(socket_, "\n", 1);
+      close_bus();
+      return false;
+    }
     const auto n = write(socket_, &f, CANFD_MTU);
     if (n == CANFD_MTU) return true;
     const int error = errno;
@@ -145,6 +161,31 @@ class PcbNode : public rclcpp::Node {
     transmit(wire::event_ack(f, status));
   }
 
+  void poll_usb() {
+    char buffer[1024];
+    for (int batch=0; batch<8; ++batch) {
+      const auto n = read(socket_, buffer, sizeof buffer);
+      if (n <= 0) {
+        if (!n || (errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR)) close_bus();
+        return;
+      }
+      for (ssize_t i=0; i<n; ++i) {
+        if (buffer[i] == '\n') {
+          if (!discard_line_) {
+            if (auto frame = fdcanusb::decode(serial_line_)) receive(*frame);
+          }
+          serial_line_.clear();
+          discard_line_ = false;
+        } else if (serial_line_.size() < 256) {
+          serial_line_ += buffer[i];
+        } else {
+          discard_line_ = true;
+        }
+      }
+      if (socket_ < 0) return;
+    }
+  }
+
   void poll_bus() {
     const auto now = Clock::now();
     if (socket_ < 0 && now >= next_open_) {
@@ -154,7 +195,8 @@ class PcbNode : public rclcpp::Node {
       }
       next_open_ = now + 1s;
     }
-    for (int i = 0; socket_ >= 0 && i < 64; ++i) {
+    if (usb_ && socket_ >= 0) poll_usb();
+    for (int i = 0; !usb_ && socket_ >= 0 && i < 64; ++i) {
       canfd_frame f{};
       const auto n = read(socket_, &f, sizeof(f));
       if (n < 0) {
@@ -177,6 +219,8 @@ class PcbNode : public rclcpp::Node {
   struct Pending { uint8_t op; Clock::time_point deadline; };
   std::string interface_;
   int socket_ = -1;
+  bool usb_ = false, discard_line_ = false;
+  std::string serial_line_;
   Clock::time_point next_open_{};
   std::map<uint16_t, Pending> pending_;
   wire::EventHistory events_;

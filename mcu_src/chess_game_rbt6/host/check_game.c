@@ -34,9 +34,10 @@ bool board_send(unsigned id, const uint8_t *p, unsigned len)
     assert(len<=8);
     f->id=id; f->length=len; memcpy(f->data,p,len); return true;
 }
-void board_display(const char *info, const char *state, unsigned elo,
+void board_display(Screen screen, const char *info, const char *state, unsigned elo,
                    const uint8_t taken[10], uint16_t move, bool late, const char *queen_pawn_squares)
 {
+    (void)screen;
     (void)taken; (void)move;
     snprintf(shown_queens,sizeof shown_queens,"%s",queen_pawn_squares);
     shown_info=info; shown_state=state; shown_elo=elo; shown_late=late;

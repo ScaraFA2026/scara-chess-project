@@ -93,9 +93,10 @@ bool board_pressed(void)
     button=false;
     return pressed;
 }
-void board_display(const char *info, const char *state, unsigned elo,
+void board_display(Screen screen, const char *info, const char *state, unsigned elo,
                    const uint8_t taken[10], uint16_t move, bool ack_late, const char *queen_pawn_squares)
 {
+    (void)screen;
     (void)taken;
     printf("DISPLAY %u %u %s|%s%s\n",elo,(unsigned)move,state,info,ack_late?" (event ACK late)":"");
     printf("QUEEN_PAWNS%s\n",queen_pawn_squares);

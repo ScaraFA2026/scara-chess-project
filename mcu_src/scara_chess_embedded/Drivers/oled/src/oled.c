@@ -21,7 +21,7 @@ static OledStatus status_of(HAL_StatusTypeDef status) {
 }
 static OledStatus check(OledBank *bank, OledId id) {
     if (bank == NULL || (unsigned)id >= OLED_COUNT) return OLED_INVALID_ARGUMENT;
-    return bank->ready ? OLED_OK : OLED_NOT_READY;
+    return bank->ready && bank->displays[id].bank == bank ? OLED_OK : OLED_NOT_READY;
 }
 #define CHECK_DISPLAY() do { OledStatus s = check(bank, id); if (s != OLED_OK) return s; } while (0)
 
@@ -98,6 +98,7 @@ OledStatus oled_init(OledBank *bank, const OledConfig *config) {
     pin_write(copy.reset, true);
     HAL_Delay(100);
     for (unsigned i = 0; i < OLED_COUNT; ++i) {
+        if (copy.active_mask && !(copy.active_mask & (1U << i))) continue;
         OledDisplay *d = &bank->displays[i];
         d->bank = bank;
         d->id = (OledId)i;
@@ -106,7 +107,7 @@ OledStatus oled_init(OledBank *bank, const OledConfig *config) {
         u8g2_SetupDisplay(&d->graphics, u8x8_d_ssd1362_256x64, u8x8_cad_001,
                          spi_callback, gpio_callback);
         u8g2_SetupBuffer(&d->graphics, d->framebuffer, 8,
-                        u8g2_ll_hvline_vertical_top_lsb, U8G2_R0);
+                        u8g2_ll_hvline_vertical_top_lsb, copy.rotate_180 ? U8G2_R2 : U8G2_R0);
         u8g2_SetUserPtr(&d->graphics, d);
         d->last_hal_status = HAL_OK;
         u8g2_InitDisplay(&d->graphics);
@@ -192,6 +193,7 @@ OledStatus oled_refresh(OledBank *bank, OledId id) {
 }
 OledStatus oled_refresh_all(OledBank *bank) {
     for (unsigned i = 0; i < OLED_COUNT; ++i) {
+        if (bank && bank->config.active_mask && !(bank->config.active_mask & (1U << i))) continue;
         OledStatus s = oled_refresh(bank, (OledId)i); if (s != OLED_OK) return s;
     }
     return OLED_OK;

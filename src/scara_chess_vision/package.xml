@@ -6,6 +6,7 @@
   <maintainer email="nithin@todo.todo">nithin</maintainer>
   <license>TODO: License declaration</license>
   <buildtool_depend>ament_cmake</buildtool_depend>
+  <exec_depend>sensor_msgs</exec_depend>
   <exec_depend>rclpy</exec_depend>
   <exec_depend>scara_chess_interfaces</exec_depend>
   <exec_depend>python3-numpy</exec_depend>

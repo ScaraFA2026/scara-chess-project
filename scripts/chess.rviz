@@ -1,0 +1,17 @@
+Visualization Manager:
+  Class: ""
+  Displays:
+    - Class: rviz_default_plugins/Image
+      Name: Live v6 predictions
+      Enabled: true
+      Topic:
+        Value: /chess/vision/annotated
+        Reliability Policy: Reliable
+        Durability Policy: Volatile
+        History Policy: Keep Last
+        Depth: 1
+      Transport Hint: raw
+      Value: true
+  Global Options:
+    Fixed Frame: d435_color_optical_frame
+  Enabled: true

@@ -1,6 +1,6 @@
 # Board observations
 
-The camera must stay fixed from calibration through play. During empty-board setup, the game keeps searching until the playing area is visible. An unreadable camera or invalid calibration raises a vision fault on OLED1. On a lock request the node opens the RealSense RGB stream, finds the empty board's 7×7 inner corners, and projects the common piece-top plane 63 mm above its 31.75 mm squares. The default mount has H1 at image top-left. The included intrinsics are for the team's D435 at 640×480. Set `calibration_file` when using another camera. Close the GUI preview so the ROS node can open the RGB device.
+The camera must stay fixed from calibration through play. During empty-board setup, the game keeps searching until the playing area is visible. An unreadable camera or invalid calibration raises a vision fault on OLED3. On a lock request the node opens the RealSense RGB stream, finds the empty board's 7×7 inner corners, and projects the common piece-top plane 63 mm above its 31.75 mm squares. The default mount has H1 at image top-left. The included intrinsics are for the team's D435 at 640×480. Set `calibration_file` when using another camera. Close the GUI preview so the ROS node can open the RGB device.
 
 Each capture opens the camera for a fresh frame, warps the locked top plane to 768×768, then passes all 64 grayscale 96×96 crops to the classifier in a single float32 batch. The observation carries FEN piece placement in rank 8 to rank 1 order. The rules node supplies the rest of the game state.
 

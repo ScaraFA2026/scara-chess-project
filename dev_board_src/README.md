@@ -32,7 +32,7 @@ STM32_Programmer_CLI -c port=SWD sn=NUCLEO_PROBE_SERIAL -d dev_board_src/build/c
 | OLED controls | PC9, PA8, PA9 selects. PC11 reset, PA10 D/C. |
 | Game controls | External turn button PB0, rotary A/B on PB6/PB7 |
 
-The game uses the stepper drivers and OLEDs on SPI3. It does not require the omitted AS5048A encoders or addressable LEDs. The integrated UI displays game information on OLED1 and OLED2.
+The game uses the stepper drivers and OLEDs on SPI3. It does not require the omitted AS5048A encoders or addressable LEDs. The integrated UI displays game information on OLED3.
 
 The documented MB1367 harness expects **SB36 closed and SB37 open** for PC0 at CN7-38 and a separate PA15 at CN7-17. It expects **SB35 closed and SB34 open** for PC1 at CN7-36. Check these against the physical board before enabling the drivers. See the solder bridge and ST morpho connector tables in [ST UM2505](https://www.st.com/resource/en/user_manual/um2505-stm32g4-nucleo64-boards-mb1367-stmicroelectronics.pdf).
 

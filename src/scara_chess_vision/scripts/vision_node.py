@@ -13,6 +13,8 @@ from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
 from scara_chess_interfaces.msg import Observation, VisionRequest
 
+from sensor_msgs.msg import Image
+from inference_preview import InferencePreview
 from camera_preview import find_rgb_device
 from vision_processing import BoardNotVisible, PieceClassifier, crop_batch, fen_placement, lock_marker_plane
 
@@ -32,6 +34,49 @@ class VisionNode(Node):
         self.classifier = None
         self.result = self.create_publisher(Observation, "chess/vision/result", 10)
         self.create_subscription(VisionRequest, "chess/vision/request", self.on_request, 10)
+
+        port = self.declare_parameter("preview_port", 0).value
+        self.preview = InferencePreview(port) if port else None
+        if self.preview:
+            self.image_pub = self.create_publisher(Image, "chess/vision/annotated", 1)
+            self.create_timer(1.0, self.preview_frame)
+
+    def show(self, frame, message, **prediction):
+        image = self.preview.update(frame, message, **prediction)
+        if image is not None and self.image_pub.get_subscription_count():
+            msg = Image()
+            msg.header.stamp = self.get_clock().now().to_msg()
+            msg.header.frame_id = "d435_color_optical_frame"
+            msg.height, msg.width = image.shape[:2]
+            msg.encoding = "bgr8"
+            msg.step = msg.width * 3
+            msg.data = image.tobytes()
+            self.image_pub.publish(msg)
+
+    def classify_frame(self, frame):
+        if frame.shape != self.locked_shape:
+            raise RuntimeError("Camera stream dimensions changed; lock the board again")
+        if self.classifier is None:
+            self.classifier = PieceClassifier(self.value("model_manifest"))
+        labels = self.classifier.classify(crop_batch(frame, self.marker_plane))
+        orientation = self.value("top_left")
+        fen = fen_placement(labels, orientation)
+        if self.preview:
+            self.show(frame, "Model prediction", plane=self.marker_plane,
+                                labels=labels, orientation=orientation, fen=fen)
+        return fen
+
+    def preview_frame(self):
+        # Same executor and camera owner as game captures. Only game requests publish observations.
+        frame = None
+        try:
+            frame = self.fresh_frame()
+            if self.marker_plane is None:
+                self.show(frame, "Waiting for empty-board lock")
+            else:
+                self.classify_frame(frame)
+        except Exception as error:
+            self.show(frame, str(error))
 
     def value(self, parameter):
         return self.get_parameter(parameter).value
@@ -70,12 +115,7 @@ class VisionNode(Node):
                 if self.marker_plane is None:
                     raise RuntimeError("Board lock required")
                 frame = self.fresh_frame()
-                if frame.shape != self.locked_shape:
-                    raise RuntimeError("Camera stream dimensions changed; lock the board again")
-                batch = crop_batch(frame, self.marker_plane)
-                if self.classifier is None:
-                    self.classifier = PieceClassifier(self.value("model_manifest"))
-                response.placement = fen_placement(self.classifier.classify(batch), self.value("top_left"))
+                response.placement = self.classify_frame(frame)
         except BoardNotVisible as error:
             response.retryable_lock = True
             response.error = str(error)
@@ -94,6 +134,8 @@ def main():
     except (KeyboardInterrupt, ExternalShutdownException):
         pass
     finally:
+        if node.preview:
+            node.preview.close()
         node.destroy_node()
         if rclpy.ok():
             rclpy.shutdown()

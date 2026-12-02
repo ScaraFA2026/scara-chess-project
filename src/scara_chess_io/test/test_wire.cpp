@@ -63,3 +63,19 @@ TEST(Wire, MalformedFramesNeverBecomeEventsOrAcknowledgments) {
   f.flags = 0;
   EXPECT_FALSE(wire::valid_event(f));
 }
+
+#include "fdcanusb.hpp"
+
+TEST(Wire, FdcanusbFrameFlagsAndByteOrder) {
+  auto command = wire::command(1, 0x1234, {});
+  ASSERT_TRUE(command);
+  EXPECT_EQ(fdcanusb::command(*command), "can send 350 02013412 BF\n");
+  auto ack = fdcanusb::decode("rcv 0351 0201341200 e B F r x00\r");
+  ASSERT_TRUE(ack);
+  EXPECT_TRUE(wire::valid_ack(*ack));
+  EXPECT_EQ(wire::sequence(*ack),0x1234);
+  EXPECT_FALSE(fdcanusb::decode("rcv 351 0201341200 E B F r"));
+  EXPECT_FALSE(fdcanusb::decode("rcv 352 02023412 e b F r"));
+  EXPECT_FALSE(fdcanusb::decode("rcv 352 020234xx e B F r"));
+  EXPECT_FALSE(fdcanusb::decode("OK"));
+}

@@ -5,9 +5,9 @@ The player moves White. The Jetson Orin Nano observes the board and chooses Blac
 
 ## Physical game readiness
 
-As of December 1, 2026, the printed pieces and their trained classifier are still in preparation. A physical game remains outstanding. Use this list when checking whether the project is finished.
+The trained v6 classifier is available. Physical game commissioning is still pending.
 
-- [ ] Finish printing the pieces and supply the team's trained ONNX model with its class order and side mapping. Verify recognition with the actual pieces on the D435.
+- [ ] Verify the D435 recognizes the final pieces under game lighting.
 - [ ] Confirm physical pickup and release for all six provisional piece depths.
 - [x] Configure T2–T23 to use the carried piece’s board contact depth.
 - [x] Reserve T1 for Black’s spare queen and T24 for White’s spare queen.
@@ -22,7 +22,7 @@ The Jetson [arm configuration](src/scara_chess_game/config/arm.yaml) contains th
 - Both sides promote to queens. Load a Black queen at T1 and a White queen at T24. On White’s promotion, the player replaces the pawn with the White queen before pressing Button 1. The arm takes Black’s queen from T1 at the queen contact depth (currently 104 mm). Set `promotion_reserves.q` to `[]` if T1 starts empty. Reset the tray and replenish the reserves for a new game.
 - Supply the trained model and its class mapping using the [vision manifest](src/scara_chess_vision/README.md). The camera must stay fixed after the empty-board lock. The current mount uses H1 in the upper left.
 
-Once Black has used the spare at T1, the arm moves the promoting pawn onto the promotion square and leaves it in play. When the camera verifies the move, OLED1 lists the square under “Pawn plays queen.” The camera continues to recognize the pawn shape and the arm uses pawn contact depth. The rules and Stockfish treat it as a queen. The displayed square follows each verified move until White captures it, earning credit for a queen. Multiple pawn-shaped queens can be in play at once.
+Once Black has used the spare at T1, the arm moves the promoting pawn onto the promotion square and leaves it in play. When the camera verifies the move, OLED3 lists the square under “Pawn plays queen.” The camera continues to recognize the pawn shape and the arm uses pawn contact depth. The rules and Stockfish treat it as a queen. The displayed square follows each verified move until White captures it, earning credit for a queen. Multiple pawn-shaped queens can be in play at once.
 
 On a capture-promotion, Black clears the captured White piece into the next tray slot first. With a physical reserve, the arm moves the Black pawn to the following slot and brings the reserve piece to the promotion square. With a pawn playing queen, the pawn goes directly to that square. The Jetson checks every required pose and slot before sending the first transfer.
 
@@ -44,14 +44,13 @@ Build and flash the firmware for the controller installed on the robot.
 | [PCB (STM32G474RBT6)](mcu_src/chess_game_rbt6/README.md) | `python3 mcu_src/chess_game_rbt6/build.py` | `mcu_src/chess_game_rbt6/build/chess_game.hex` |
 | [Dev board (NUCLEO-G474RE)](dev_board_src/README.md) | `python3 dev_board_src/build.py` | `dev_board_src/build/chess_game_nucleo_g474re.hex` |
 
-The following commands bring up a down CAN interface at 1 Mbit/s nominal and 5 Mbit/s data, then launch all five nodes.
+On the Mac, `./scripts/flash_pcb.sh` builds the RBT6 image, selects the external PCB probe, verifies the flash size, programs and resets the board. Use `--build-only` to build without programming.
 
-```bash
-sudo ip link set can0 up type can bitrate 1000000 dbitrate 5000000 fd on
-ros2 launch scara_chess_game game.launch.py model_manifest:=/path/to/model.json
-```
+On the Jetson, start the game with `./run_chess.sh` from this repository. The script loads ROS and the workspace, verifies the v6 weights at `~/.local/share/scara-chess/v6/model.json`, selects the attached mjbots USB adapter or native CAN, and launches the game and inference preview. Set `SCARA_CAN_INTERFACE` to select a specific device. The mjbots adapter must already be in normal bus-on mode at 1 Mbit/s nominal and 5 Mbit/s data. The USB transport uses the [mjbots fdcanusb serial protocol](https://github.com/mjbots/fdcanusb#can).
 
-To apply local tuning without rebuilding, pass `arm_config:=/absolute/path/to/arm.yaml` to the launch command. Close the bench camera preview before launch. Leave the board empty until OLED1 reports the board lock. Place all pieces, choose the engine Elo with the knob, then press Button 1. OLED2 announces White's turn. After each White move, press the same button. If OLED1 reports an illegal move, correct the board and press it again.
+The preview runs on Jetson loopback port 8765. The script opens RViz on a graphical Jetson terminal, with the annotated camera stream on `/chess/vision/annotated`. From the Mac, run `ssh -N -L 8765:127.0.0.1:8765 nithin-jetson-orin` and open [the live inference view](http://127.0.0.1:8765). The view shows board-lock status, all 64 predictions, and the observed FEN placement. Preview frames are independent of Button 1 game submissions.
+
+To apply local tuning without rebuilding, pass `arm_config:=/absolute/path/to/arm.yaml` to the launch command. Close the bench camera preview before launch. Leave the board empty until OLED3 reports the board lock. Place all pieces, choose the engine Elo with the knob, then press Button 1. OLED3 announces White's turn. After each White move, press the same button. If OLED3 reports an illegal move, correct the board and press it again.
 
 The orchestrator saves a camera-confirmed baseline before enabling White. The rules node compares the next observation against legal successors of the committed position. Stockfish receives the full UCI history. After Black moves, the Jetson verifies the observed position and updates the turn, captured-piece counts and move number. A mismatch stops the game for inspection. A fresh launch starts a new game from the initial arrangement.
 
@@ -59,11 +58,11 @@ The orchestrator saves a camera-confirmed baseline before enabling White. The ru
 
 | At the board | Expected behavior |
 | --- | --- |
-| Launch with the D435 fixed above the empty board. | OLED1 reports the Jetson connection. The camera retries while it needs a clear view of all 49 inside corners. OLED1 then invites you to place the pieces. |
+| Launch with the D435 fixed above the empty board. | OLED3 reports the Jetson connection. The camera retries while it needs a clear view of all 49 inside corners. OLED3 then invites you to place the pieces. |
 | Place the standard starting position, choose Elo and press Button 1. | A valid arrangement enables White. A misplaced or missing piece leaves setup open for a corrected submission. |
 | Make a complete White move, remove any captured Black piece and press Button 1. | The legal-move node replays the history, generates legal successors and compares the entire observed board. On rejection, correct the board to one legal move from the previous position and press again. |
 | Leave the board available to Black. | Stockfish chooses a move. The arm homes, picks, lifts, transfers, releases and returns home. For a capture it clears the captured piece first. The Jetson waits for the matching DONE, then requests a new picture. |
-| Read OLED2. | A verified position enables the next White turn or shows the game result. A board mismatch stops play and appears on OLED1. |
+| Read OLED3. | A verified position enables the next White turn or shows the game result. A board mismatch stops play and appears on OLED3. |
 
 The [Jetson game controller](src/scara_chess_game/src/orchestrator.cpp), [PCB game controller](mcu_src/chess_game_rbt6/Game/game.c) and [arm motion sequence](mcu_src/chess_game_rbt6/Game/motion.c) each own a different part of this loop. White's camera-to-move matching is implemented in the [rules adapter](src/scara_chess_rules/include/scara_chess_rules/chess_rules.hpp) using the [vendored chess-library](src/scara_chess_rules/third_party/chess-library).
 
@@ -86,7 +85,7 @@ Use standard identifiers with bit-rate switching. The frame header is `[2, opcod
 
 Each MOVE transfer contains seven little-endian float32 values in this order: pickup J0, pickup J1, pickup depth, placement J0, placement J1, placement depth and wrist rotation in degrees. The wrist command is CCW-positive, `360 × (ΔJ0 + ΔJ1)`. A single transfer occupies 32 bytes including the header. Two transfers occupy 64 bytes including four trailing zero bytes. The PCB raises Z, unwinds and homes before reporting DONE. The selected CAN IDs keep game messages off the servo destination addresses. [moteus addressing](https://mjbots.github.io/moteus/protocol/can/#can-id)
 
-METRICS carries ten capture counts and a little-endian 16-bit fullmove number. When pawns represent Black queens, eight additional bytes mark their squares for OLED1. The first byte covers rank 1 and bit 0 covers file a. A 16-byte frame, including the header, clears the list. A 24-byte frame replaces it.
+METRICS carries ten capture counts and a little-endian 16-bit fullmove number. When pawns represent Black queens, eight additional bytes mark their squares for OLED3. The first byte covers rank 1 and bit 0 covers file a. A 16-byte frame, including the header, clears the list. A 24-byte frame replaces it.
 
 ## Software checks
 

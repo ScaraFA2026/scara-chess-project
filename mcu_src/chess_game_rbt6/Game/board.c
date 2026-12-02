@@ -25,7 +25,7 @@ void board_init(void)
         .cs={{CS_SCREEN1_GPIO_Port,CS_SCREEN1_Pin}, {CS_SCREEN2_GPIO_Port,CS_SCREEN2_Pin},
              {CS_SCREEN3_GPIO_Port,CS_SCREEN3_Pin}},
         .dc={OLED_DC_GPIO_Port,OLED_DC_Pin}, .reset={OLED_RST_GPIO_Port,OLED_RST_Pin},
-        .timeout_ms=50};
+        .rotate_180=true, .active_mask=1U << OLED_3, .timeout_ms=50};
     (void)oled_init(&screens, &config);
     GPIO_InitTypeDef gpio = {.Pin=ROT_A_GPIO_Pin|ROT_B_GPIO_Pin,.Mode=GPIO_MODE_INPUT,.Pull=GPIO_PULLUP};
     HAL_GPIO_Init(GPIOB, &gpio);
@@ -88,32 +88,43 @@ bool board_send(unsigned id, const uint8_t *data, unsigned length)
     return HAL_FDCAN_AddMessageToTxFifoQ(&hfdcan1,&tx,payload) == HAL_OK;
 }
 uint32_t board_now(void) { return HAL_GetTick(); }
-void board_display(const char *info, const char *state, unsigned elo,
+void board_display(Screen screen, const char *info, const char *state, unsigned elo,
                    const uint8_t taken[10], uint16_t move, bool ack_late,
                    const char *queen_pawn_squares)
 {
-    static const unsigned points[] = {1,3,3,5,9};
-    int material = 0;
-    char line[44];
-    oled_clear(&screens,OLED_1);
-    oled_text(&screens,OLED_1,0,0,"Chess robot");
-    oled_text(&screens,OLED_1,0,18,info);
-    if (ack_late) oled_text(&screens,OLED_1,0,36,"Jetson no event ACK (2 seconds)");
-    if (queen_pawn_squares[0]) {
+    char line[48];
+    const char *warning = "NONE";
+    const char *message = info;
+    if (screen == FAILED || screen == OFFLINE) {
+        warning = info;
+        message = screen == FAILED ? "Game stopped. Check hardware or Jetson." : "Waiting for Jetson connection.";
+    }
+    if (ack_late && screen != FAILED) warning = "Jetson event ACK late";
+
+    switch (screen) {
+    case WHITE: case CHECK_WHITE: snprintf(line,sizeof line,"TURN: WHITE"); break;
+    case ROBOT: snprintf(line,sizeof line,"TURN: BLACK"); break;
+    case SETUP: snprintf(line,sizeof line,"SETUP: Elo %u | Press Button 1",elo); break;
+    default: snprintf(line,sizeof line,"%s",state); break;
+    }
+    oled_clear(&screens,OLED_3);
+    oled_text(&screens,OLED_3,0,0,line);
+    snprintf(line,sizeof line,"WARNINGS: %s",warning);
+    oled_text(&screens,OLED_3,0,12,line);
+    oled_text(&screens,OLED_3,0,24,"MESSAGES:");
+    oled_text(&screens,OLED_3,0,36,message);
+    if (screen == FAILED && ack_late) {
+        snprintf(line,sizeof line,"Jetson event ACK late");
+    } else if (queen_pawn_squares[0]) {
         snprintf(line,sizeof line,"Pawn plays queen%s",queen_pawn_squares);
-        oled_text(&screens,OLED_1,0,51,line);
+    } else if (screen == WHITE || screen == ROBOT || screen == CHECK_WHITE || screen == FINISHED) {
+        static const int points[] = {1,3,3,5,9};
+        int score = 0;
+        for (unsigned i=0;i<5;++i) score += (taken[i+5]-taken[i])*points[i];
+        snprintf(line,sizeof line,"Move %u | Elo %u | White score %+d",move,elo,score);
+    } else {
+        line[0]='\0';
     }
-    oled_refresh(&screens,OLED_1);
-    oled_clear(&screens,OLED_2);
-    oled_text(&screens,OLED_2,0,0,state);
-    for (unsigned i=0; i<5; ++i) material += ((int)taken[i+5]-taken[i])*(int)points[i];
-    snprintf(line,sizeof line,"Elo %u Move %u White capture score %+d",elo,move,material);
-    oled_text(&screens,OLED_2,0,15,line);
-    for (unsigned side=0; side<2; ++side) {
-        const uint8_t *p = taken + side*5;
-        snprintf(line,sizeof line,"%s took P%u N%u B%u R%u Q%u",side?"White":"Black",
-                 p[0],p[1],p[2],p[3],p[4]);
-        oled_text(&screens,OLED_2,0,31+15*side,line);
-    }
-    oled_refresh(&screens,OLED_2);
+    oled_text(&screens,OLED_3,0,48,line);
+    oled_refresh(&screens,OLED_3);
 }

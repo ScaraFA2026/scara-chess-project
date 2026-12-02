@@ -4,10 +4,9 @@
 #include "protocol.h"
 #include <string.h>
 
-typedef enum { OFFLINE, LOCKING, SETUP, CHECK_SETUP, WHITE, CHECK_WHITE, ROBOT, FINISHED, FAILED } Screen;
 static const char *const errors[] = {
     "", "QDD100 not detected", "PCB no ACK (command)", "Jetson not connected",
-    "Z-axis not detected", "End effector rotator not detected", "Vision error",
+    "Z-axis stepper fault", "Wrist stepper fault", "Vision error",
     "Stockfish error", "Calibration missing", "Game protocol fault", "Board position mismatch"
 };
 static const char *const titles[] = {"Waiting for Jetson", "Locating board", "Set Elo and pieces. Press Button 1",
@@ -250,7 +249,12 @@ void game_init(void)
     game.move = 1;
     game.can_ready = arm_can_init();
     game.arm_fault = game.can_ready ? arm_error(arm_init()) : ERR_PROTOCOL;
-    if (game.arm_fault) latch_fault(game.arm_fault, errors[game.arm_fault]);
+    if (game.arm_fault) {
+        const char *warning = errors[game.arm_fault];
+        if (game.arm_fault == ERR_Z) warning = "Z-axis stepper not detected";
+        if (game.arm_fault == ERR_WRIST) warning = "Wrist stepper not detected";
+        latch_fault(game.arm_fault, warning);
+    }
     else display(OFFLINE,errors[ERR_JETSON]);
 }
 void game_tick(void)
@@ -313,7 +317,7 @@ void game_poll(void)
         }
     }
     if (game.dirty) {
-        board_display(game.info,
+        board_display(game.screen, game.info,
                       game.screen==FINISHED ? game.outcome : titles[game.screen],
                       game.elo,game.taken,game.move,game.late,game.queen_pawn_squares);
         game.dirty = false;
