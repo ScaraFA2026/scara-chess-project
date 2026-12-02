@@ -18,11 +18,16 @@ model = ["-include", "host/motion_hal.h", "-ICore/Inc", "-I"+str(drivers/"moteus
 
 if options.build_virtual_pcb:
     binary = options.build_virtual_pcb.resolve()
-    subprocess.run([*common, "-O2", *model, "host/virtual_pcb.c", "Game/game.c", "-lm",
+    subprocess.run([*common, "-O2", *model, "-I.", "host/virtual_pcb.c", "Game/game.c", "-lm",
                     "-o", str(binary)], cwd=root, check=True)
 else:
     with tempfile.TemporaryDirectory() as temp:
-        for name, files in (("game", ["host/check_game.c"]), ("motion", [*model, "host/check_motion.c", "-lm"])):
+        for name, files in (
+            ("game", ["host/check_game.c"]),
+            ("motion-pcb", [*model, "-I.", "host/check_motion.c", "-lm"]),
+            ("motion-nucleo", [*model, "-I../../dev_board_src", "-DTEST_NUCLEO_HARNESS",
+                               "host/check_motion.c", "-lm"]),
+        ):
             binary = str(Path(temp)/name)
             subprocess.run([*common, "-fsanitize=address,undefined", "-fno-sanitize-recover=all",
                             *files, "-o", binary], cwd=root, check=True)

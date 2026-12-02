@@ -64,9 +64,19 @@ void HAL_GPIO_WritePin(GPIO_TypeDef *p,uint16_t pin,GPIO_PinState value)
 }
 GPIO_PinState HAL_GPIO_ReadPin(GPIO_TypeDef *p,uint16_t pin)
 {
-    if(p==J2_HALL_GPIO_Port && pin==J2_HALL_Pin) return z_glitch || (!z_stuck && z_physical<=0) ? GPIO_PIN_RESET:GPIO_PIN_SET;
-    if(p==J0_HALL_GPIO_Port && pin==J0_HALL_Pin) return (contact[0]||force_pressed)?GPIO_PIN_RESET:GPIO_PIN_SET;
-    assert(p==J1_HALL_GPIO_Port && pin==J1_HALL_Pin);
+    /* Model the physical harness independently of the firmware's logical aliases. */
+#ifdef TEST_NUCLEO_HARNESS
+    const bool z = p == GPIOC && pin == (1U << 2);
+    const bool j0 = p == GPIOA && pin == (1U << 4);
+    const bool j1 = p == GPIOC && pin == (1U << 3);
+#else
+    const bool z = p == GPIOC && pin == (1U << 3);
+    const bool j0 = p == GPIOC && pin == (1U << 5);
+    const bool j1 = p == GPIOC && pin == (1U << 2);
+#endif
+    if (z) return z_glitch || (!z_stuck && z_physical<=0) ? GPIO_PIN_RESET:GPIO_PIN_SET;
+    if (j0) return (contact[0]||force_pressed)?GPIO_PIN_RESET:GPIO_PIN_SET;
+    assert(j1);
     return (contact[1]||force_pressed)?GPIO_PIN_RESET:GPIO_PIN_SET;
 }
 void HAL_GPIO_Init(GPIO_TypeDef *p,GPIO_InitTypeDef *g)

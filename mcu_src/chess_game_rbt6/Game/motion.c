@@ -1,4 +1,5 @@
 #include "main.h"
+#include "home_switches.h"
 #include "motion.h"
 #include "motion_config.h"
 #include "profile.h"
@@ -52,8 +53,8 @@ static void enter(Phase phase)
 }
 static bool switch_closed(unsigned j)
 {
-    return HAL_GPIO_ReadPin(j ? J1_HALL_GPIO_Port : J0_HALL_GPIO_Port,
-                            j ? J1_HALL_Pin : J0_HALL_Pin) == GPIO_PIN_RESET;
+    return HAL_GPIO_ReadPin(j ? J1_HOME_PORT : J0_HOME_PORT,
+                            j ? J1_HOME_PIN : J0_HOME_PIN) == GPIO_PIN_RESET;
 }
 static bool travelling(void)
 {
@@ -99,8 +100,8 @@ ArmState arm_init(void)
     if (missing) return arm.state = missing == 1 ? ARM_Z_FAULT : ARM_TOOL_FAULT;
     arm.axes_ready = true;
     GPIO_InitTypeDef input = {.Mode=GPIO_MODE_INPUT, .Pull=GPIO_PULLUP};
-    input.Pin = J0_HALL_Pin; HAL_GPIO_Init(J0_HALL_GPIO_Port, &input);
-    input.Pin = J1_HALL_Pin; HAL_GPIO_Init(J1_HALL_GPIO_Port, &input);
+    input.Pin = J0_HOME_PIN; HAL_GPIO_Init(J0_HOME_PORT, &input);
+    input.Pin = J1_HOME_PIN; HAL_GPIO_Init(J1_HOME_PORT, &input);
     for (unsigned j=0; j<2; ++j) {
         moteus_motor_t *m = moteus_init(&hfdcan1, j ? ARM_J1_ID : ARM_J0_ID);
         if (!m) return arm.state = ARM_QDD_FAULT;

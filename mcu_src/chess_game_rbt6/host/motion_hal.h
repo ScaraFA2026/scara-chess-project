@@ -20,6 +20,8 @@ extern GPIO_TypeDef gpio_a, gpio_b, gpio_c;
 #define CS_SCREEN3_Pin (1U << 10)
 #define GPIOB (&gpio_b)
 #define GPIOC (&gpio_c)
+#define EF_HALL_GPIO_Port GPIOC
+#define EF_HALL_Pin (1U << 5)
 #define J2_HALL_GPIO_Port GPIOC
 #define J2_HALL_Pin (1U << 2)
 #define DIR_J2_GPIO_Port GPIOC

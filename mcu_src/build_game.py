@@ -20,7 +20,7 @@ def build(root, *, startup, linker, image):
     out = args.output.resolve()
     out.mkdir(parents=True, exist_ok=True)
     cpu = ["-mcpu=cortex-m4", "-mthumb", "-mfpu=fpv4-sp-d16", "-mfloat-abi=hard"]
-    includes = [root / "Core/Inc", root / "Game", SHARED / "Core/Inc"] + [DRIVERS / s for s in (
+    includes = [root, root / "Core/Inc", root / "Game", SHARED / "Core/Inc"] + [DRIVERS / s for s in (
         "CMSIS/Include", "CMSIS/Device/ST/STM32G4xx/Include", "STM32G4xx_HAL_Driver/Inc",
         "STM32G4xx_HAL_Driver/Inc/Legacy", "BSP/STM32G4xx_Nucleo", "moteus_stm32",
         "oled/include", "oled/u8g2", "tmc2240_stm32/Inc")]

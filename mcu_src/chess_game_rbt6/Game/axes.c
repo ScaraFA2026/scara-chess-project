@@ -1,4 +1,5 @@
 #include "main.h"
+#include "home_switches.h"
 #include "axes.h"
 #include "motion_config.h"
 #include "stepper_spi.h"
@@ -39,7 +40,7 @@ static void stop_axis(PawnAxis *a)
 static bool home_contact(void)
 {
     if (!z_seeking) return false;
-    if (HAL_GPIO_ReadPin(J2_HALL_GPIO_Port, J2_HALL_Pin) != GPIO_PIN_RESET) {
+    if (HAL_GPIO_ReadPin(Z_HOME_PORT, Z_HOME_PIN) != GPIO_PIN_RESET) {
         if (z_confirming) { z_confirming=false; ++z_rejected_glitches; }
         return false;
     }
@@ -86,8 +87,8 @@ int axes_init(void)
     z_confirming=false;
     z_contact_edges=z_rejected_glitches=0;
     tmc2240_initCache();
-    GPIO_InitTypeDef gpio = {.Pin=J2_HALL_Pin, .Mode=GPIO_MODE_INPUT, .Pull=GPIO_PULLUP};
-    HAL_GPIO_Init(J2_HALL_GPIO_Port, &gpio);
+    GPIO_InitTypeDef gpio = {.Pin=Z_HOME_PIN, .Mode=GPIO_MODE_INPUT, .Pull=GPIO_PULLUP};
+    HAL_GPIO_Init(Z_HOME_PORT, &gpio);
     for (unsigned id=0; id<2; ++id) {
         PawnAxis *a = &axes[id];
         stop_axis(a);

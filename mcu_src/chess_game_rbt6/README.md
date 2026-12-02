@@ -17,6 +17,16 @@ OLED2 displays the turn, Elo, fullmove number and counts of each captured piece 
 
 When Black promotes using the pawn itself, OLED1 lists its verified square beside “Pawn plays queen.” The square follows the piece for the game. When White captures it, the square disappears and OLED2 credits White with a queen.
 
+## PCB home-switch harness
+
+| Logical switch | PCB connector | MCU pin |
+| --- | --- | --- |
+| Switch 1 / J0 | EF Hall | PC5 |
+| Switch 2 / J1 | Z Hall (J2_HALL) | PC2 |
+| Switch 3 / Z | J1 Hall | PC3 |
+
+Each switch closes to ground and uses an internal pull-up. PA4 is unused for PCB homing. The PCB mapping is defined in [home_switches.h](home_switches.h).
+
 ## Motion and communication
 
 The Jetson commands one or two ordered transfers per CAN FD frame on the shared 1 Mbit/s nominal, 5 Mbit/s data bus. The four game identifiers are 0x350–0x353. Moteus feedback uses FIFO0 and game traffic uses FIFO1. Arm movement starts after the move ACK is queued. DONE includes the original move sequence and follows release, Z lift, wrist unwind, joint rehoming and acknowledged QDD stops.
