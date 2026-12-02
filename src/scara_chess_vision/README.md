@@ -18,7 +18,7 @@ Board locking works before weights are available. Capture returns `CNN weights m
 }
 ```
 
-Use the class order and binary-label polarity from training. The ONNX network consumes a 64×1×96×96 input with values in [0,1] and produces 64×7 raw piece logits plus one raw team logit per square. The inference adapter in `scripts/vision_processing.py` currently uses OpenCV DNN on the CPU. Model validation and target latency measurement require the team's exported weights.
+Use the class order and binary-label polarity from training. The lighting-trained v6 manifest selects `"preprocessing": "gated_stretch"`. This adjusts each grayscale square using its 3rd and 97th percentiles before inference. Older manifests default to standard preprocessing. The ONNX network consumes a 64×1×96×96 input with values in [0,1] and produces 64×7 raw piece logits plus one raw team logit per square. The inference adapter in `scripts/vision_processing.py` currently uses OpenCV DNN on the CPU. Model validation and target latency measurement require the team's exported weights.
 
 The unchanged bench preview, camera calibration, and board-geometry helpers are in `tools/`. Example for the original Jetson display:
 

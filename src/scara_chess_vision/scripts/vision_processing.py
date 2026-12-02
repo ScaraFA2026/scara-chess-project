@@ -62,15 +62,28 @@ def fen_placement(pieces, top_left):
     return "/".join(ranks)
 
 
+def gated_stretch(batch):
+    """Use the lighting checkpoint's per-square 3rd and 97th percentile gate."""
+    low, high = np.percentile(batch, (3, 97), axis=(-2, -1), keepdims=True).astype(np.float32)
+    gain = np.minimum(2.4, 0.84 / np.maximum(high - low, 0.001))
+    stretched = np.clip((batch - (low + high) * 0.5) * gain + 0.5, 0, 1)
+    weight = np.clip(np.maximum((0.76 - high) / 0.20, (low - 0.24) / 0.20), 0, 1)
+    return (1 - weight) * batch + weight * stretched
+
+
 class PieceClassifier:
     """An unset model blocks game setup. Export metadata fixes both heads' meanings."""
 
     def __init__(self, manifest):
         self.net = None
+        self.preprocessing = "standard"
         if not manifest:
             return
         path = Path(manifest)
         data = json.loads(path.read_text())
+        self.preprocessing = data.get("preprocessing", "standard")
+        if self.preprocessing not in ("standard", "gated_stretch"):
+            raise ValueError("Unknown model preprocessing: " + str(self.preprocessing))
         self.labels = list(data["piece_classes"])
         if len(self.labels) != 7 or set(self.labels) != set(".pnbrqk"):
             raise ValueError("piece_classes must contain .pnbrqk in training class order")
@@ -83,7 +96,7 @@ class PieceClassifier:
     def classify(self, batch):
         if self.net is None:
             raise RuntimeError("CNN weights missing")
-        self.net.setInput(batch)
+        self.net.setInput(gated_stretch(batch) if self.preprocessing == "gated_stretch" else batch)
         piece, team = self.net.forward(self.outputs)
         if piece.shape != (64, 7) or team.size != 64:
             raise ValueError("CNN must return 64x7 piece logits and 64 team logits")

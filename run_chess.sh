@@ -4,21 +4,18 @@ set -eo pipefail
 cd "$(dirname "$0")"
 source /opt/ros/humble/setup.bash
 source install/setup.bash
-manifest=${SCARA_MODEL_MANIFEST:-$HOME/.local/share/scara-chess/v6/model.json}
+manifest=${SCARA_MODEL_MANIFEST:-$HOME/.local/share/scara-chess/v6-lighting/model.json}
 port=${SCARA_PREVIEW_PORT:-8765}
 python3 - "$manifest" <<'PY'
-import json, sys
+import sys
 from pathlib import Path
-import cv2
 import numpy as np
-m = Path(sys.argv[1])
-data = json.loads(m.read_text())
-net = cv2.dnn.readNetFromONNX(str(m.parent / data['model']))
-net.setInput(np.zeros((64,1,96,96), np.float32))
-p,t = net.forward([data['piece_logits'],data['team_logit']])
-if p.shape != (64,7) or t.size != 64 or not all(np.isfinite(a).all() for a in (p,t)):
-    raise RuntimeError('Invalid vision model output')
-print('Vision model ready:', m)
+from ament_index_python.packages import get_package_prefix
+sys.path.insert(0, str(Path(get_package_prefix('scara_chess_vision')) / 'lib/scara_chess_vision'))
+from vision_processing import PieceClassifier
+classifier = PieceClassifier(sys.argv[1])
+classifier.classify(np.zeros((64,1,96,96), np.float32))
+print('Vision model ready:', sys.argv[1], classifier.preprocessing)
 PY
 interface=${SCARA_CAN_INTERFACE:-}
 if [[ -z "$interface" ]]; then
