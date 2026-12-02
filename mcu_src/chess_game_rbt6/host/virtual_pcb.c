@@ -20,7 +20,7 @@
 #include <unistd.h>
 
 static int can_socket;
-static bool button, encoder_button;
+static KnobGesture gesture;
 static void die(const char *what)
 {
     perror(what);
@@ -87,17 +87,12 @@ bool board_send(unsigned id, const uint8_t *data, unsigned length)
 void board_init(void) {}
 void board_tick(void) {}
 int board_detents(void) { return 0; }
-bool board_encoder_pressed(void)
+KnobGesture board_knob_gesture(Screen screen, bool enabled)
 {
-    bool pressed=encoder_button;
-    encoder_button=false;
-    return pressed;
-}
-bool board_pressed(void)
-{
-    bool pressed=button;
-    button=false;
-    return pressed;
+    (void)screen;
+    KnobGesture result = enabled ? gesture : KNOB_NONE;
+    gesture = KNOB_NONE;
+    return result;
 }
 void board_display(Screen screen, const char *info, const char *state, unsigned elo,
                    const uint8_t taken[10], uint16_t move, bool ack_late, const char *queen_pawn_squares)
@@ -139,8 +134,8 @@ int main(void)
             ssize_t size=read(STDIN_FILENO,keys,sizeof keys);
             if (size==0) break;
             if (size<0) { if(errno==EINTR) continue; die("stdin"); }
-            if (memchr(keys,'b',(size_t)size)) button=true;
-            if (memchr(keys,'n',(size_t)size)) encoder_button=true;
+            if (memchr(keys,'b',(size_t)size)) gesture=KNOB_CLICK;
+            if (memchr(keys,'n',(size_t)size)) gesture=KNOB_HOLD;
         }
         if ((fd[0].revents|fd[1].revents)&(POLLERR|POLLNVAL)) {
             fprintf(stderr,"Invalid test transport\n");

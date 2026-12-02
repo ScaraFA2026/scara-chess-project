@@ -109,7 +109,7 @@ class Orchestrator : public rclcpp::Node {
       stop(e.data[0],"fault reported by STM32",false); return;
     }
     if (e.opcode==NewGameButton && e.data.empty() && board_locked_) {
-      // The idle PCB gated motion when the encoder was pressed. Ignore results
+      // The idle PCB gated motion when the encoder was held. Ignore results
       // and acknowledgments still in flight from the previous game.
       ++request_id_;
       pending_.reset(); on_accept_={}; early_.clear();
@@ -163,7 +163,7 @@ class Orchestrator : public rclcpp::Node {
       const auto expected=scara::physical_placement(black_.fen,plan_.after.proxy_queens);
       if (physical_!=expected) {
         request_review(o.id,"position_mismatch",expected);
-        RCLCPP_WARN(get_logger(),"Position mismatch after %s. Expected %s, saw %s. Press Button 1 to recheck.",
+        RCLCPP_WARN(get_logger(),"Position mismatch after %s. Expected %s, saw %s. Press the knob to recheck.",
                     black_.uci.c_str(),expected.c_str(),physical_.c_str());
         phase_=Phase::VerifyButton;
         send(Fault,{10});

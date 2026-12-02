@@ -11,8 +11,9 @@ static volatile bool ready;
 static unsigned previous_ab;
 static int partial;
 static volatile int detents;
-typedef struct { bool sample, stable; uint32_t changed; } Button;
-static Button turn_button, encoder_button;
+static bool knob_sample, knob_down, knob_active;
+static Screen knob_screen;
+static uint32_t knob_changed, knob_started;
 
 static unsigned read_ab(void)
 {
@@ -30,13 +31,13 @@ void board_init(void)
     GPIO_InitTypeDef gpio = {.Pin=ROT_A_GPIO_Pin|ROT_B_GPIO_Pin,.Mode=GPIO_MODE_INPUT,.Pull=GPIO_PULLUP};
     HAL_GPIO_Init(GPIOB, &gpio);
     previous_ab = read_ab();
-    turn_button.sample = turn_button.stable = HAL_GPIO_ReadPin(BUTTON1_GPIO_Port, BUTTON1_Pin) == GPIO_PIN_RESET;
-    encoder_button.sample = encoder_button.stable = HAL_GPIO_ReadPin(ROT_BTN_GPIO_Port, ROT_BTN_Pin) == GPIO_PIN_RESET;
+    knob_sample = knob_down = HAL_GPIO_ReadPin(ROT_BTN_GPIO_Port, ROT_BTN_Pin) == GPIO_PIN_RESET;
     ready = true;
 }
 void board_tick(void)
 {
     if (!ready) return;
+    /* From idle (AB=11), A leading B counts one clockwise detent. */
     static const int8_t delta[16] = {0,-1,1,0, 1,0,0,-1, -1,0,0,1, 0,1,-1,0};
     unsigned ab = read_ab();
     if ((ab ^ previous_ab) == 3) partial = 0;
@@ -57,17 +58,33 @@ int board_detents(void)
     __set_PRIMASK(mask);
     return change;
 }
-static bool press_edge(Button *button, GPIO_TypeDef *port, uint16_t pin)
+KnobGesture board_knob_gesture(Screen screen, bool enabled)
 {
-    bool pressed = HAL_GPIO_ReadPin(port, pin) == GPIO_PIN_RESET;
+    bool down = HAL_GPIO_ReadPin(ROT_BTN_GPIO_Port, ROT_BTN_Pin) == GPIO_PIN_RESET;
     uint32_t now = HAL_GetTick();
-    if (pressed != button->sample) { button->sample = pressed; button->changed = now; }
-    if (pressed == button->stable || now-button->changed < 20) return false;
-    button->stable = pressed;
-    return pressed;
+    if (down != knob_sample) {
+        knob_sample = down;
+        knob_changed = now;
+        if (down && !knob_down) {
+            knob_screen = screen;
+            knob_active = enabled;
+            knob_started = now;
+        }
+    }
+    if (!enabled || screen != knob_screen) knob_active = false;
+    if (knob_sample != knob_down && now - knob_changed >= 20U) {
+        knob_down = knob_sample;
+        if (!knob_down && knob_active) {
+            knob_active = false;
+            return knob_changed - knob_started >= 1200U ? KNOB_HOLD : KNOB_CLICK;
+        }
+    }
+    if (knob_down && knob_sample && knob_active && now - knob_started >= 1200U) {
+        knob_active = false;
+        return KNOB_HOLD;
+    }
+    return KNOB_NONE;
 }
-bool board_pressed(void) { return press_edge(&turn_button,BUTTON1_GPIO_Port,BUTTON1_Pin); }
-bool board_encoder_pressed(void) { return press_edge(&encoder_button,ROT_BTN_GPIO_Port,ROT_BTN_Pin); }
 bool board_receive(unsigned *id, uint8_t *data, unsigned *length)
 {
     static const uint8_t lengths[] = {0,1,2,3,4,5,6,7,8,12,16,20,24,32,48,64};
@@ -109,7 +126,7 @@ void board_display(Screen screen, const char *info, const char *state, unsigned 
     case WHITE: case CHECK_WHITE: snprintf(line,sizeof line,"TURN: WHITE"); break;
     case ROBOT: case POSITION_MISMATCH: case RECHECK_POSITION:
         snprintf(line,sizeof line,"TURN: BLACK"); break;
-    case SETUP: snprintf(line,sizeof line,"SETUP: Elo %u | Press Button 1",elo); break;
+    case SETUP: snprintf(line,sizeof line,"SETUP: Elo %u | CW +50 / CCW -50",elo); break;
     default: snprintf(line,sizeof line,"%s",state); break;
     }
     oled_clear(&screens,OLED_3);
@@ -120,6 +137,8 @@ void board_display(Screen screen, const char *info, const char *state, unsigned 
     oled_text(&screens,OLED_3,0,36,message);
     if (screen == FAILED && ack_late) {
         snprintf(line,sizeof line,"Jetson event ACK late");
+    } else if (screen == SETUP) {
+        snprintf(line,sizeof line,"Press knob to confirm setup");
     } else if (queen_pawn_squares[0]) {
         snprintf(line,sizeof line,"Pawn plays queen%s",queen_pawn_squares);
     } else if (screen == WHITE || screen == ROBOT || screen == CHECK_WHITE || screen == FINISHED) {

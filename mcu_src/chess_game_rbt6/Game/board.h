@@ -5,8 +5,8 @@ typedef enum { OFFLINE, LOCKING, SETUP, CHECK_SETUP, WHITE, CHECK_WHITE, ROBOT, 
                POSITION_MISMATCH, RECHECK_POSITION, NEW_GAME_WAIT } Screen;
 void board_init(void);
 void board_tick(void);
-bool board_pressed(void);
-bool board_encoder_pressed(void);
+typedef enum { KNOB_NONE, KNOB_CLICK, KNOB_HOLD } KnobGesture;
+KnobGesture board_knob_gesture(Screen screen, bool enabled);
 int board_detents(void);
 bool board_receive(unsigned *id, uint8_t *data, unsigned *length);
 bool board_send(unsigned id, const uint8_t *data, unsigned length);

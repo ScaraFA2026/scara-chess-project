@@ -9,8 +9,8 @@ static const char *const errors[] = {
     "Z-axis stepper fault", "Wrist stepper fault", "Vision error",
     "Stockfish error", "Calibration missing", "Game protocol fault", "Board position mismatch"
 };
-static const char *const titles[] = {"Waiting for Jetson", "Locating board", "Set Elo and pieces. Press Button 1",
-    "Checking board setup", "White to move. Press Button 1 when done", "Checking white move",
+static const char *const titles[] = {"Waiting for Jetson", "Locating board", "Set Elo and pieces. Press knob",
+    "Checking board setup", "White to move. Press knob when done", "Checking white move",
     "Robot to move", "Game over", "Game stopped", "Board position mismatch", "Checking board position", "New game"};
 static struct {
     Screen screen;
@@ -149,7 +149,7 @@ static uint8_t command(const uint8_t *p, unsigned len)
             latch_fault(p[4],errors[p[4]]);
         } else if (!game.arm_fault) {
             if (p[4]==ERR_POSITION && (game.screen==ROBOT || game.screen==RECHECK_POSITION))
-                display(POSITION_MISMATCH,"Check board. Press Button 1 to retry.");
+                display(POSITION_MISMATCH,"Check board. Press knob to retry.");
             else display(FAILED,errors[p[4]]);
         }
         return ACK_OK;
@@ -324,12 +324,14 @@ void game_poll(void)
         game.elo = (unsigned)(next<1350 ? 1350 : next>2850 ? 2850 : next);
         game.dirty = true;
     }
-    if (board_encoder_pressed() && game.board_locked && !game.arm_fault && !game.moving &&
-        !game.probing && game.screen!=NEW_GAME_WAIT) {
+    bool knob_enabled = game.board_locked && !game.arm_fault && !game.moving &&
+                       !game.probing && game.screen!=NEW_GAME_WAIT;
+    KnobGesture knob = board_knob_gesture(game.screen, knob_enabled);
+    if (knob == KNOB_HOLD && knob_enabled) {
         display(NEW_GAME_WAIT,"Waiting for Jetson");
         send_event(EVT_NEW_GAME,4,0);
     }
-    if (board_pressed() && !game.pending) {
+    if (knob == KNOB_CLICK && knob_enabled && !game.pending) {
         if (game.screen==SETUP) {
             send_event(EVT_SETUP,6,(uint16_t)game.elo);
             display(CHECK_SETUP,"Checking initial position");
