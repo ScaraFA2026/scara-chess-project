@@ -1,7 +1,8 @@
 #pragma once
 #include <stdint.h>
 #include <stdbool.h>
-typedef enum { OFFLINE, LOCKING, SETUP, CHECK_SETUP, WHITE, CHECK_WHITE, ROBOT, FINISHED, FAILED } Screen;
+typedef enum { OFFLINE, LOCKING, SETUP, CHECK_SETUP, WHITE, CHECK_WHITE, ROBOT, FINISHED, FAILED,
+               POSITION_MISMATCH, RECHECK_POSITION } Screen;
 void board_init(void);
 void board_tick(void);
 bool board_pressed(void);

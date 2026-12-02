@@ -52,7 +52,7 @@ The preview runs on Jetson loopback port 8765. The script opens RViz on a graphi
 
 To apply local tuning without rebuilding, pass `arm_config:=/absolute/path/to/arm.yaml` to the launch command. Close the bench camera preview before launch. Leave the board empty until OLED3 reports the board lock. Place all pieces, choose the engine Elo with the knob, then press Button 1. OLED3 announces White's turn. After each White move, press the same button. If OLED3 reports an illegal move, correct the board and press it again.
 
-The orchestrator saves a camera-confirmed baseline before enabling White. The rules node compares the next observation against legal successors of the committed position. Stockfish receives the full UCI history. After Black moves, the Jetson verifies the observed position and updates the turn, captured-piece counts and move number. A mismatch stops the game for inspection. A fresh launch starts a new game from the initial arrangement.
+The orchestrator saves a camera-confirmed baseline before enabling White. The rules node compares the next observation against legal successors of the committed position. Stockfish receives the full UCI history. After Black moves, the Jetson verifies the observed position and updates the turn, captured-piece counts and move number. A mismatch pauses verification. Check the physical position and press Button 1 to take a fresh image. Once it matches, play continues from the same move. A fresh launch starts a new game from the initial arrangement.
 
 ## Follow one physical game
 
@@ -62,7 +62,7 @@ The orchestrator saves a camera-confirmed baseline before enabling White. The ru
 | Place the standard starting position, choose Elo and press Button 1. | A valid arrangement enables White. A misplaced or missing piece leaves setup open for a corrected submission. |
 | Make a complete White move, remove any captured Black piece and press Button 1. | The legal-move node replays the history, generates legal successors and compares the entire observed board. On rejection, correct the board to one legal move from the previous position and press again. |
 | Leave the board available to Black. | Stockfish chooses a move. The arm homes, picks, lifts, transfers, releases and returns home. For a capture it clears the captured piece first. The Jetson waits for the matching DONE, then requests a new picture. |
-| Read OLED3. | A verified position enables the next White turn or shows the game result. A board mismatch stops play and appears on OLED3. |
+| Read OLED3. | A verified position enables the next White turn or shows the game result. On a position mismatch, check the board and press Button 1 to verify again. The arm stays idle during the retry. |
 
 The [Jetson game controller](src/scara_chess_game/src/orchestrator.cpp), [PCB game controller](mcu_src/chess_game_rbt6/Game/game.c) and [arm motion sequence](mcu_src/chess_game_rbt6/Game/motion.c) each own a different part of this loop. White's camera-to-move matching is implemented in the [rules adapter](src/scara_chess_rules/include/scara_chess_rules/chess_rules.hpp) using the [vendored chess-library](src/scara_chess_rules/third_party/chess-library).
 

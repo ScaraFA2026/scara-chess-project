@@ -122,10 +122,17 @@ int main(void)
     Frame extra=cmd(CMD_MOVE,3,32); memcpy(extra.data+4,values,28); submit(extra,ACK_OK);
     assert(starts==2);
     motor=ARM_COMPLETE; game_poll(); ack_event();
-    Frame metrics=cmd(CMD_METRICS,4,16); metrics.data[4]=1; metrics.data[10]=2;
+    Frame mismatch=cmd(CMD_FAULT,4,5); mismatch.data[4]=ERR_POSITION;
+    for (unsigned attempt=0; attempt<2; ++attempt) {
+        write_u16(mismatch.data+2,4+attempt);
+        submit(mismatch,ACK_OK); assert(game.screen==POSITION_MISMATCH && strstr(shown_info,"Button 1"));
+        button(); assert(game.screen==RECHECK_POSITION && game.pending && event.data[1]==EVT_END_TURN);
+        ack_event(); button(); assert(!game.pending && starts==2);
+    }
+    Frame metrics=cmd(CMD_METRICS,6,16); metrics.data[4]=1; metrics.data[10]=2;
     write_u16(metrics.data+14,25); submit(metrics,ACK_OK); assert(game.taken[6]==2 && game.move==25);
-    submit(cmd(CMD_USER_TURN,5,4),ACK_OK); assert(strstr(shown_state,"White to move"));
-    Frame end=cmd(CMD_GAME_OVER,6,5); end.data[4]=3; submit(end,ACK_OK); assert(!strcmp(shown_state,"Draw"));
+    submit(cmd(CMD_USER_TURN,7,4),ACK_OK); assert(strstr(shown_state,"White to move"));
+    Frame end=cmd(CMD_GAME_OVER,8,5); end.data[4]=3; submit(end,ACK_OK); assert(!strcmp(shown_state,"Draw"));
     button(); assert(!game.pending);
     reset(ARM_Z_FAULT);
     submit(cmd(CMD_CONNECT,11,4),ACK_OK);

@@ -95,6 +95,7 @@ void board_display(Screen screen, const char *info, const char *state, unsigned 
     char line[48];
     const char *warning = "NONE";
     const char *message = info;
+    if (screen == POSITION_MISMATCH) warning = state;
     if (screen == FAILED || screen == OFFLINE) {
         warning = info;
         message = screen == FAILED ? "Game stopped. Check hardware or Jetson." : "Waiting for Jetson connection.";
@@ -103,7 +104,8 @@ void board_display(Screen screen, const char *info, const char *state, unsigned 
 
     switch (screen) {
     case WHITE: case CHECK_WHITE: snprintf(line,sizeof line,"TURN: WHITE"); break;
-    case ROBOT: snprintf(line,sizeof line,"TURN: BLACK"); break;
+    case ROBOT: case POSITION_MISMATCH: case RECHECK_POSITION:
+        snprintf(line,sizeof line,"TURN: BLACK"); break;
     case SETUP: snprintf(line,sizeof line,"SETUP: Elo %u | Press Button 1",elo); break;
     default: snprintf(line,sizeof line,"%s",state); break;
     }

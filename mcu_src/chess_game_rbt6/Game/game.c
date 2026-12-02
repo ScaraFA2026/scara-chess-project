@@ -11,7 +11,7 @@ static const char *const errors[] = {
 };
 static const char *const titles[] = {"Waiting for Jetson", "Locating board", "Set Elo and pieces. Press Button 1",
     "Checking board setup", "White to move. Press Button 1 when done", "Checking white move",
-    "Robot to move", "Game over", "Game stopped"};
+    "Robot to move", "Game over", "Game stopped", "Board position mismatch", "Checking board position"};
 static struct {
     Screen screen;
     const char *info, *outcome, *latched_info;
@@ -145,7 +145,11 @@ static uint8_t command(const uint8_t *p, unsigned len)
             arm_abort();
             game.moving = game.move_armed = false;
             latch_fault(p[4],errors[p[4]]);
-        } else if (!game.arm_fault) display(FAILED,errors[p[4]]);
+        } else if (!game.arm_fault) {
+            if (p[4]==ERR_POSITION && (game.screen==ROBOT || game.screen==RECHECK_POSITION))
+                display(POSITION_MISMATCH,"Check board. Press Button 1 to retry.");
+            else display(FAILED,errors[p[4]]);
+        }
         return ACK_OK;
     case CMD_BOARD_LOCKED:
         if (len != 4) return ACK_INVALID;
@@ -164,7 +168,8 @@ static uint8_t command(const uint8_t *p, unsigned len)
         return ACK_OK;
     case CMD_USER_TURN:
         if (len != 4) return ACK_INVALID;
-        if (game.screen != CHECK_SETUP && game.screen != ROBOT && game.screen != CHECK_WHITE) return ACK_BUSY;
+        if (game.screen != CHECK_SETUP && game.screen != ROBOT && game.screen != CHECK_WHITE &&
+            game.screen != RECHECK_POSITION) return ACK_BUSY;
         if (game.moving) return ACK_BUSY;
         display(WHITE,"Board ready");
         return ACK_OK;
@@ -314,6 +319,9 @@ void game_poll(void)
         } else if (game.screen==WHITE) {
             send_event(EVT_END_TURN,4,0);
             display(CHECK_WHITE,"Waiting for Jetson");
+        } else if (game.screen==POSITION_MISMATCH) {
+            send_event(EVT_END_TURN,4,0);
+            display(RECHECK_POSITION,"Checking board position");
         }
     }
     if (game.dirty) {

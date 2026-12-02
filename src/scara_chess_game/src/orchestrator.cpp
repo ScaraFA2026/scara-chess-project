@@ -22,7 +22,7 @@ namespace {
 enum Command : uint8_t { Connect=1, BoardLocked, UserTurn, Illegal, BadSetup, Move, GameOver, Fault, Metrics };
 enum Event : uint8_t { Setup=1, EndTurn, Done, DeviceFault };
 enum class Phase { Starting, Locking, WaitForBoard, SetupButton, SetupCapture, SetupCheck, WhiteButton,
-                   WhiteCapture, WhiteCheck, Thinking, Motion, Verify, Finished, Stopped };
+                   WhiteCapture, WhiteCheck, Thinking, Motion, Verify, VerifyButton, Finished, Stopped };
 uint16_t u16(const std::vector<uint8_t> &v) {
   return static_cast<uint16_t>(v.at(0) | (v.at(1) << 8));
 }
@@ -115,6 +115,8 @@ class Orchestrator : public rclcpp::Node {
       elo_=u16(e.data); capture(Phase::SetupCapture);
     } else if (e.opcode==EndTurn && e.data.empty() && phase_==Phase::WhiteButton) {
       capture(Phase::WhiteCapture);
+    } else if (e.opcode==EndTurn && e.data.empty() && phase_==Phase::VerifyButton) {
+      capture(Phase::Verify);
     } else if (e.opcode==Done && e.data.size()==2 && phase_==Phase::Motion && u16(e.data)==move_sequence_) {
       batch_start_+=2;
       if (batch_start_<plan_.transfers.size()) command_batch();
@@ -138,7 +140,13 @@ class Orchestrator : public rclcpp::Node {
     physical_=placement(o.placement);
     if (phase_==Phase::Verify) {
       const auto expected=scara::physical_placement(black_.fen,plan_.after.proxy_queens);
-      if (physical_!=expected) { stop(10,"camera disagrees with planned black move"); return; }
+      if (physical_!=expected) {
+        RCLCPP_WARN(get_logger(),"Position mismatch after %s. Expected %s, saw %s. Press Button 1 to recheck.",
+                    black_.uci.c_str(),expected.c_str(),physical_.c_str());
+        phase_=Phase::VerifyButton;
+        send(Fault,{10});
+        return;
+      }
       inventory_=plan_.after;
       count_captures(fen_,black_.fen,true);
       history_.push_back(black_.uci); fen_=black_.fen; baseline_=physical_;

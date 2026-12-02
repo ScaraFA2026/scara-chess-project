@@ -175,20 +175,22 @@ def scenario(config, config_path, mismatched_final):
         final_placement = engine.fen.split()[0]
         probe.capture(E4 if mismatched_final else final_placement)
         if mismatched_final:
-            fault = probe.command(FAULT)
-            require(bytes(fault.data) == bytes([10]), 'Wrong board-verification fault')
-            probe.quiet('chess/pcb/command')
-        else:
-            probe.metrics(2)
-            probe.command(USER_TURN)
-            probe.button(END_TURN)
-            next_id = probe.capture(final_placement)
-            probe.command(ILLEGAL)  # No white move this time.
-            next_baseline = probe.take('chess/before')
-            require((next_baseline.id, next_baseline.placement) == (next_id, final_placement),
-                    'Black move was not committed as the next white baseline')
+            for board in (E4, final_placement):
+                fault = probe.command(FAULT)
+                require(bytes(fault.data) == bytes([10]), 'Wrong board-verification fault')
+                probe.quiet('chess/pcb/command', 'chess/vision/request', 'chess/engine/request')
+                probe.button(END_TURN)
+                probe.capture(board)
+        probe.metrics(2)
+        probe.command(USER_TURN)
+        probe.button(END_TURN)
+        next_id = probe.capture(final_placement)
+        probe.command(ILLEGAL)  # No white move this time.
+        next_baseline = probe.take('chess/before')
+        require((next_baseline.id, next_baseline.placement) == (next_id, final_placement),
+                'Black move was not committed as the next white baseline')
         print(f'White e2e4, Stockfish {engine.uci}, camera verification '
-              f'{"fault" if mismatched_final else "passed"}', flush=True)
+              f'{"passed after button retry" if mismatched_final else "passed"}', flush=True)
 
 
 def main():
