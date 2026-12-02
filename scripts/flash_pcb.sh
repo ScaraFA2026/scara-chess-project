@@ -13,9 +13,10 @@ if [[ "${1:-}" == --build-only ]]; then exit 0; fi
 [[ $# == 0 ]] || { echo "Usage: $0 [--build-only]" >&2; exit 2; }
 probe=${PCB_STLINK_SERIAL:-56FF6A066688555239581587}
 target=(port=SWD "sn=$probe" freq=1000)
-info=$("$cli" -c "${target[@]}")
+info=$("$cli" -c "${target[@]}" mode=HOTPLUG)
 printf '%s\n' "$info"
-if ! grep -Eiq 'Flash size[[:space:]]*:[[:space:]]*128[[:space:]]*K' <<< "$info"; then
+plain_info=$(printf '%s' "$info" | sed -E $'s/\033\[[0-9;]*m//g')
+if ! grep -Eiq 'Flash size[[:space:]]*:[[:space:]]*128[[:space:]]*K' <<< "$plain_info"; then
     echo "Expected the 128 KB PCB MCU. Verify the selected probe and PCB target." >&2
     exit 1
 fi

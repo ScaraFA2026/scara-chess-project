@@ -63,7 +63,7 @@ class VisionNode(Node):
         fen = fen_placement(labels, orientation)
         if self.preview:
             self.show(frame, "Model prediction", plane=self.marker_plane,
-                                labels=labels, orientation=orientation, fen=fen)
+                      labels=labels, orientation=orientation, fen=fen)
         return fen
 
     def preview_frame(self):

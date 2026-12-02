@@ -326,6 +326,12 @@ class Game:
                     setup_pressed = True
                     self.button()
             if self.state.startswith('White to move') and not self.waiting_for_white and self.next_verify is None:
+                # The display arrives over a pipe. ROS engine and camera callbacks
+                # may still be queued when the virtual PCB announces the next turn.
+                if len(self.history) % 2:
+                    check('Illegal' not in self.info,
+                          f'Unexpected rejected White move: {self.history[-1]}; history {self.history}')
+                    continue
                 if self.line and len(self.history) == len(self.line):
                     check(tuple(self.history) == self.line and self.verified == self.black_moves == len(self.line)//2,
                           'Unverified scripted line')
@@ -344,7 +350,6 @@ class Game:
                         check('Illegal' in self.info, f'Illegal move accepted: {self.info}')
                         self.illegal = True
                         self.table.pieces['e7'], self.table.pieces['e2'] = 'p', 'P'
-                    check(len(self.history)%2 == 0, 'White turn before Black result')
                     uci = self.line[len(self.history)] if self.line else self.white.choose(self.history)
                     if len(uci) == 5:
                         uci = uci[:4] + 'q'

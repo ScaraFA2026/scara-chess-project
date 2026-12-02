@@ -72,7 +72,8 @@ class PcbNode : public rclcpp::Node {
       const auto line = fdcanusb::command(f);
       if (write(socket_, line.data(), line.size()) == static_cast<ssize_t>(line.size())) return true;
       // Terminate a partial command. Its PCB ACK deadline still applies.
-      (void)write(socket_, "\n", 1);
+      if (write(socket_, "\n", 1) < 0)
+        RCLCPP_WARN(get_logger(), "USB CAN adapter disconnected during transmit");
       close_bus();
       return false;
     }
