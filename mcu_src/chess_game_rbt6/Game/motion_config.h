@@ -18,6 +18,6 @@
 #define ARM_MAGNET_DWELL_MS 500U
 #define ARM_Z_PULSES_PER_MM 400U
 #define ARM_Z_STEP_HZ 8000U
-/* 0.9 degree motor, 1/16 microstepping, DIR HIGH rotates CCW. */
-#define ARM_TOOL_PULSES_PER_REV 6400U
+/* Trial calibration: 1.8 degrees per full step, 1/16 microstepping, 1:1 wrist. */
+#define ARM_TOOL_PULSES_PER_REV (200U * 16U)
 #define ARM_TOOL_STEP_HZ 2000U
