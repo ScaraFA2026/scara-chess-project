@@ -16,7 +16,7 @@ target=(port=SWD "sn=$probe" freq=1000)
 info=$("$cli" -c "${target[@]}" mode=HOTPLUG)
 printf '%s\n' "$info"
 plain_info=$(printf '%s' "$info" | sed -E $'s/\033\[[0-9;]*m//g')
-if ! grep -Eiq 'Flash size[[:space:]]*:[[:space:]]*128[[:space:]]*K' <<< "$plain_info"; then
+if ! grep -Eiq '^[[:space:]]*(NVM|Flash)[[:space:]]+size[[:space:]]*:[[:space:]]*128[[:space:]]*K(B|Bytes)?[[:space:]]*$' <<< "$plain_info"; then
     echo "Expected the 128 KB PCB MCU. Verify the selected probe and PCB target." >&2
     exit 1
 fi
