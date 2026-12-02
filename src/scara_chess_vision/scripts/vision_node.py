@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Acquire fresh RealSense frames only when the game asks for them."""
+"""Classify fresh frames from a continuously streaming RealSense RGB camera."""
 
 from pathlib import Path
 import sys
@@ -7,7 +7,6 @@ import sys
 # Colcon symlink installs the helper modules beside this executable.
 sys.path.insert(0, str(Path(__file__).absolute().parent))
 
-import cv2
 import rclpy
 from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
@@ -15,7 +14,7 @@ from scara_chess_interfaces.msg import Observation, VisionRequest
 
 from sensor_msgs.msg import Image
 from inference_preview import InferencePreview
-from camera_preview import find_rgb_device
+from camera_preview import ContinuousRGB
 from vision_processing import BoardNotVisible, PieceClassifier, crop_batch, fen_placement, lock_marker_plane
 
 
@@ -40,6 +39,7 @@ class VisionNode(Node):
         if self.preview:
             self.image_pub = self.create_publisher(Image, "chess/vision/annotated", 1)
             self.create_timer(1.0, self.preview_frame)
+        self.camera = ContinuousRGB(self.value("camera_device"))
 
     def show(self, frame, message, **prediction):
         image = self.preview.update(frame, message, **prediction)
@@ -70,7 +70,7 @@ class VisionNode(Node):
         # Same executor and camera owner as game captures. Only game requests publish observations.
         frame = None
         try:
-            frame = self.fresh_frame()
+            frame = self.camera.fresh_frame()
             if self.marker_plane is None:
                 self.show(frame, "Waiting for empty-board lock")
             else:
@@ -81,40 +81,20 @@ class VisionNode(Node):
     def value(self, parameter):
         return self.get_parameter(parameter).value
 
-    def fresh_frame(self):
-        device = self.value("camera_device") or find_rgb_device()
-        camera = cv2.VideoCapture(device, cv2.CAP_V4L2)
-        try:
-            if not camera.isOpened():
-                raise RuntimeError("Cannot open RGB camera " + device)
-            camera.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*"YUYV"))
-            camera.set(cv2.CAP_PROP_FRAME_WIDTH, 640)
-            camera.set(cv2.CAP_PROP_FRAME_HEIGHT, 480)
-            camera.set(cv2.CAP_PROP_FPS, 30)
-            camera.set(cv2.CAP_PROP_BUFFERSIZE, 1)
-            # Opening on request prevents consuming a frame buffered during the user's turn.
-            for _ in range(4):
-                ok, frame = camera.read()
-                if not ok or frame is None:
-                    raise RuntimeError("No RGB camera frame")
-            return frame
-        finally:
-            camera.release()
-
     def on_request(self, request):
         response = Observation()
         response.id = request.id
         try:
             if request.lock:
                 self.marker_plane = None
-                frame = self.fresh_frame()
+                frame = self.camera.fresh_frame()
                 self.marker_plane = lock_marker_plane(frame, self.value("calibration_file"),
                                                      self.value("square_mm"), self.value("marker_mm"))
                 self.locked_shape = frame.shape
             else:
                 if self.marker_plane is None:
                     raise RuntimeError("Board lock required")
-                frame = self.fresh_frame()
+                frame = self.camera.fresh_frame()
                 response.placement = self.classify_frame(frame)
         except BoardNotVisible as error:
             response.retryable_lock = True
@@ -134,6 +114,7 @@ def main():
     except (KeyboardInterrupt, ExternalShutdownException):
         pass
     finally:
+        node.camera.close()
         if node.preview:
             node.preview.close()
         node.destroy_node()

@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+from threading import Condition, Event, Thread
 import time
 
 import cv2
@@ -24,6 +25,65 @@ def find_rgb_device():
         if "'YUYV'" in formats.stdout:
             return device
     raise RuntimeError("No RealSense RGB device found. Check USB and v4l2-ctl --list-devices.")
+
+
+class ContinuousRGB:
+    """Keep exposure running and supply fresh frames to button and preview requests."""
+
+    def __init__(self, device):
+        self.device = device
+        self.stop = Event()
+        self.changed = Condition()
+        self.frame = None
+        self.started_read = 0.0
+        self.error = ""
+        self.thread = Thread(target=self._capture, name="d435-rgb", daemon=True)
+        self.thread.start()
+
+    def _capture(self):
+        while not self.stop.is_set():
+            camera = None
+            try:
+                device = self.device or find_rgb_device()
+                camera = cv2.VideoCapture(device, cv2.CAP_V4L2)
+                if not camera.isOpened():
+                    raise RuntimeError("Cannot open RGB camera " + device)
+                camera.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*"YUYV"))
+                camera.set(cv2.CAP_PROP_FRAME_WIDTH, 640)
+                camera.set(cv2.CAP_PROP_FRAME_HEIGHT, 480)
+                camera.set(cv2.CAP_PROP_FPS, 30)
+                camera.set(cv2.CAP_PROP_BUFFERSIZE, 1)
+                # Discard the first second of frames after each camera open.
+                ready_at = time.monotonic() + 1
+                while not self.stop.is_set():
+                    started = time.monotonic()
+                    ok, frame = camera.read()
+                    if not ok or frame is None:
+                        raise RuntimeError("No RGB camera frame")
+                    if started >= ready_at:
+                        with self.changed:
+                            self.frame, self.started_read, self.error = frame, started, ""
+                            self.changed.notify_all()
+            except Exception as error:
+                with self.changed:
+                    self.frame, self.error = None, str(error)
+                    self.changed.notify_all()
+            finally:
+                if camera is not None:
+                    camera.release()
+            self.stop.wait(1)
+
+    def fresh_frame(self):
+        requested = time.monotonic()
+        with self.changed:
+            self.changed.wait_for(lambda: self.started_read > requested or self.error, timeout=5)
+            if self.error or self.started_read <= requested:
+                raise RuntimeError(self.error or "Timed out waiting for fresh RGB frame")
+            return self.frame
+
+    def close(self):
+        self.stop.set()
+        self.thread.join(timeout=5)
 
 
 def select_display():

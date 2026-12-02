@@ -1,10 +1,46 @@
 from pathlib import Path
+import time
 
 import cv2
 import numpy as np
 import pytest
+from camera_preview import ContinuousRGB
 
 from vision_processing import BoardNotVisible, PieceClassifier, crop_batch, fen_placement, lock_marker_plane
+
+
+def test_continuous_camera_delivers_new_frames_and_releases_once(monkeypatch):
+    opened = []
+    released = []
+
+    class Camera:
+        def __init__(self, device, backend):
+            opened.append(device)
+
+        def isOpened(self):
+            return True
+
+        def set(self, prop, value):
+            return True
+
+        def read(self):
+            started = time.monotonic()
+            time.sleep(0.01)
+            return True, started
+
+        def release(self):
+            released.append(self)
+
+    monkeypatch.setattr(cv2, "VideoCapture", Camera)
+    stream = ContinuousRGB("/dev/test-rgb")
+    try:
+        first = stream.fresh_frame()
+        time.sleep(0.05)
+        requested = time.monotonic()
+        assert first < requested <= stream.fresh_frame()
+    finally:
+        stream.close()
+    assert opened == ["/dev/test-rgb"] and len(released) == 1
 
 
 def test_camera_order_and_fen():
