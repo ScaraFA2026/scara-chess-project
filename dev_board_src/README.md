@@ -27,7 +27,7 @@ STM32_Programmer_CLI -c port=SWD sn=NUCLEO_PROBE_SERIAL -d dev_board_src/build/c
 | TMC2240 and OLED SPI3 | PC10 SCK, PC12 MOSI, PB4 MISO for the TMCs |
 | Z TMC2240 | PC0 STEP, PC1 DIR, PA6 enable, PC8 select |
 | Wrist TMC2240 | PA7 STEP, PB2 DIR, PB10 enable, PA15 select |
-| Normally open home switches | PA4 J0, PC3 J1, PC2 Z. Each switch closes to ground. |
+| Normally open home switches | PA4 J0, PC3 J1, PC2 J2 (Z lift). Each switch closes to ground. |
 | Magnet MOSFET | PB12, active high |
 | OLED controls | PC9, PA8, PA9 selects. PC11 reset, PA10 D/C. |
 | Game controls | External turn button PB0, rotary A/B on PB6/PB7 |

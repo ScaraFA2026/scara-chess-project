@@ -22,8 +22,8 @@ When Black promotes using the pawn itself, OLED1 lists its verified square besid
 | Logical switch | PCB connector | MCU pin |
 | --- | --- | --- |
 | Switch 1 / J0 | EF Hall | PC5 |
-| Switch 2 / J1 | Z Hall (J2_HALL) | PC2 |
-| Switch 3 / Z | J1 Hall | PC3 |
+| Switch 2 / J1 | J2 (Z) Hall (`J2_HALL`) | PC2 |
+| Switch 3 / J2 (Z lift) | J1 Hall | PC3 |
 
 Each switch closes to ground and uses an internal pull-up. PA4 is unused for PCB homing. The PCB mapping is defined in [home_switches.h](home_switches.h).
 
