@@ -7,6 +7,7 @@
 typedef struct { uint8_t data[64]; unsigned id, length; } Frame;
 static Frame incoming, command_ack, event;
 static bool tx_blocked;
+static bool button1;
 static KnobGesture gesture;
 static int detents;
 static uint32_t now;
@@ -20,6 +21,12 @@ static bool shown_late;
 void board_init(void) {}
 void board_tick(void) {}
 uint32_t board_now(void) { return now; }
+bool board_turn_pressed(bool enabled)
+{
+    bool pressed = button1 && enabled;
+    button1 = false;
+    return pressed;
+}
 KnobGesture board_knob_gesture(Screen screen, bool enabled)
 {
     (void)screen;
@@ -79,7 +86,8 @@ static void ack_event(void)
     incoming=event; incoming.id=GAME_EVENT_ACK; incoming.length=5; incoming.data[4]=ACK_OK;
     game_poll();
 }
-static void button(void) { gesture=KNOB_CLICK; game_poll(); }
+static void knob_click(void) { gesture=KNOB_CLICK; game_poll(); }
+static void button(void) { button1=true; game_poll(); }
 static void reset(ArmState state)
 {
     memset(&game,0,sizeof game);
@@ -100,14 +108,19 @@ int main(void)
     detents=30; game_poll(); assert(shown_elo==2850);
     detents=-100; game_poll(); assert(shown_elo==1350);
     detents=4; game_poll(); assert(shown_elo==1550);
-    button(); assert(event.data[1]==EVT_SETUP && event.length==6 && read_u16(event.data+4)==1550);
+    button(); assert(game.screen==SETUP && !game.pending);
+    knob_click(); assert(event.data[1]==EVT_SETUP && event.length==6 && read_u16(event.data+4)==1550);
     uint16_t setup_seq=read_u16(event.data+2);
     now=1999; game_poll(); assert(!game.late);
     now=2000; game_poll(); assert(shown_late && read_u16(event.data+2)==setup_seq);
     ack_event();
     submit(cmd(CMD_BAD_SETUP,65535,4),ACK_OK); assert(strstr(shown_info,"improper"));
+    knob_click(); assert(game.screen==SETUP_RETRY && !game.pending);
+    button(); assert(game.screen==CHECK_SETUP && game.pending && event.data[1]==EVT_SETUP && read_u16(event.data+4)==1550);
+    ack_event();
+    submit(cmd(CMD_USER_TURN,0,4),ACK_OK);
+    knob_click(); assert(game.screen==WHITE && !game.pending);
     button(); ack_event();
-    submit(cmd(CMD_USER_TURN,0,4),ACK_OK); button(); ack_event();
     submit(cmd(CMD_ILLEGAL,1,4),ACK_OK); assert(strstr(shown_info,"Illegal"));
     button();
     assert(event.data[1]==EVT_END_TURN && event.length==4);
@@ -134,7 +147,8 @@ int main(void)
     Frame mismatch=cmd(CMD_FAULT,4,5); mismatch.data[4]=ERR_POSITION;
     for (unsigned attempt=0; attempt<2; ++attempt) {
         write_u16(mismatch.data+2,4+attempt);
-        submit(mismatch,ACK_OK); assert(game.screen==POSITION_MISMATCH && strstr(shown_info,"knob"));
+        submit(mismatch,ACK_OK); assert(game.screen==POSITION_MISMATCH && strstr(shown_info,"Button 1"));
+        knob_click(); assert(game.screen==POSITION_MISMATCH && !game.pending);
         button(); assert(game.screen==RECHECK_POSITION && game.pending && event.data[1]==EVT_END_TURN);
         ack_event(); button(); assert(!game.pending && starts==2);
     }
@@ -153,7 +167,7 @@ int main(void)
     for (unsigned interrupted=0; interrupted<2; ++interrupted) {
         reset(ARM_IDLE);
         submit(cmd(CMD_CONNECT,10,4),ACK_OK); submit(cmd(CMD_BOARD_LOCKED,11,4),ACK_OK);
-        button(); ack_event(); submit(cmd(CMD_USER_TURN,12,4),ACK_OK); button(); ack_event();
+        knob_click(); ack_event(); submit(cmd(CMD_USER_TURN,12,4),ACK_OK); button(); ack_event();
         m=cmd(CMD_MOVE,13,64); memcpy(m.data+4,values,sizeof values); submit(m,ACK_OK);
         if (interrupted) {
             Frame fault=cmd(CMD_FAULT,14,5); fault.data[4]=ERR_POSITION;

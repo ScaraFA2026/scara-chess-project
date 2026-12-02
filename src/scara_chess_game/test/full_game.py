@@ -288,8 +288,8 @@ class Game:
                 if not self.state.startswith('White to move'):
                     self.waiting_for_white = False
 
-    def button(self):
-        self.pcb.stdin.write(b'b')
+    def press(self, key):
+        self.pcb.stdin.write(key)
         self.pcb.stdin.flush()
 
     def run(self):
@@ -324,7 +324,7 @@ class Game:
                 if 'improper' in self.info and not self.bad_setup:
                     self.table.pieces['a1'] = 'R'
                     self.bad_setup = True
-                    self.button()
+                    self.press(b'b')
                 elif not setup_pressed:
                     # A volatile result published before the test observer discovers
                     # its publishers may be absent from the test's move history.
@@ -332,7 +332,7 @@ class Game:
                                for sub in (self.engine, self.vision)):
                         continue
                     setup_pressed = True
-                    self.button()
+                    self.press(b'k')
             if self.state.startswith('White to move') and not self.waiting_for_white and self.next_verify is None:
                 # The display arrives over a pipe. ROS engine and camera callbacks
                 # may still be queued when the virtual PCB announces the next turn.
@@ -364,7 +364,7 @@ class Game:
                     self.table.white_move(uci)
                     self.proxy_queens.discard(uci[2:4])
                     self.history.append(uci)
-                self.button()
+                self.press(b'b')
         raise RuntimeError(f'Full-game test stalled at {self.state!r}, {self.info!r}; history {self.history}')
 
 

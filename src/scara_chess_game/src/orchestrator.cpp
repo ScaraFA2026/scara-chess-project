@@ -163,7 +163,7 @@ class Orchestrator : public rclcpp::Node {
       const auto expected=scara::physical_placement(black_.fen,plan_.after.proxy_queens);
       if (physical_!=expected) {
         request_review(o.id,"position_mismatch",expected);
-        RCLCPP_WARN(get_logger(),"Position mismatch after %s. Expected %s, saw %s. Press the knob to recheck.",
+        RCLCPP_WARN(get_logger(),"Position mismatch after %s. Expected %s, saw %s. Press Button 1 to recheck.",
                     black_.uci.c_str(),expected.c_str(),physical_.c_str());
         phase_=Phase::VerifyButton;
         send(Fault,{10});

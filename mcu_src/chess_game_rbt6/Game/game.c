@@ -10,8 +10,9 @@ static const char *const errors[] = {
     "Stockfish error", "Calibration missing", "Game protocol fault", "Board position mismatch"
 };
 static const char *const titles[] = {"Waiting for Jetson", "Locating board", "Set Elo and pieces. Press knob",
-    "Checking board setup", "White to move. Press knob when done", "Checking white move",
-    "Robot to move", "Game over", "Game stopped", "Board position mismatch", "Checking board position", "New game"};
+    "Checking board setup", "White to move. Press Button 1 when done", "Checking white move",
+    "Robot to move", "Game over", "Game stopped", "Board position mismatch", "Checking board position", "New game",
+    "Set Elo and pieces. Button 1 to retry"};
 static struct {
     Screen screen;
     const char *info, *outcome, *latched_info;
@@ -149,7 +150,7 @@ static uint8_t command(const uint8_t *p, unsigned len)
             latch_fault(p[4],errors[p[4]]);
         } else if (!game.arm_fault) {
             if (p[4]==ERR_POSITION && (game.screen==ROBOT || game.screen==RECHECK_POSITION))
-                display(POSITION_MISMATCH,"Check board. Press knob to retry.");
+                display(POSITION_MISMATCH,"Check board. Press Button 1 to retry.");
             else display(FAILED,errors[p[4]]);
         }
         return ACK_OK;
@@ -171,19 +172,19 @@ static uint8_t command(const uint8_t *p, unsigned len)
     case CMD_BAD_SETUP:
         if (len != 4) return ACK_INVALID;
         if (game.screen != CHECK_SETUP) return ACK_BUSY;
-        display(SETUP,"Board configuration improper. Retry.");
+        display(SETUP_RETRY,"Board configuration improper.");
         return ACK_OK;
     case CMD_ILLEGAL:
         if (len != 4) return ACK_INVALID;
         if (game.screen != CHECK_WHITE) return ACK_BUSY;
-        display(WHITE,"Illegal move. Correct it and retry.");
+        display(WHITE,"Illegal move. Fix board, press Button 1.");
         return ACK_OK;
     case CMD_USER_TURN:
         if (len != 4) return ACK_INVALID;
         if (game.screen != CHECK_SETUP && game.screen != ROBOT && game.screen != CHECK_WHITE &&
             game.screen != RECHECK_POSITION) return ACK_BUSY;
         if (game.moving) return ACK_BUSY;
-        display(WHITE,"Board ready");
+        display(WHITE,"Board ready. Press Button 1 after moving.");
         return ACK_OK;
     case CMD_GAME_OVER:
         if (len != 5 || p[4] < 1 || p[4] > 3) return ACK_INVALID;
@@ -319,29 +320,28 @@ void game_poll(void)
         (void)board_send(GAME_EVENT,game.event,game.event_len);
     }
     int change = board_detents();
-    if (game.screen==SETUP && change) {
+    if ((game.screen==SETUP || game.screen==SETUP_RETRY) && change) {
         int next = (int)game.elo + change*50;
         game.elo = (unsigned)(next<1350 ? 1350 : next>2850 ? 2850 : next);
         game.dirty = true;
     }
-    bool knob_enabled = game.board_locked && !game.arm_fault && !game.moving &&
+    bool controls_enabled = game.board_locked && !game.arm_fault && !game.moving &&
                        !game.probing && game.screen!=NEW_GAME_WAIT;
-    KnobGesture knob = board_knob_gesture(game.screen, knob_enabled);
-    if (knob == KNOB_HOLD && knob_enabled) {
+    KnobGesture knob = board_knob_gesture(game.screen, controls_enabled);
+    bool turn_enabled = controls_enabled && !game.pending &&
+                        (game.screen==WHITE || game.screen==POSITION_MISMATCH || game.screen==SETUP_RETRY);
+    bool turn_pressed = board_turn_pressed(turn_enabled);
+    bool confirm_setup = knob == KNOB_CLICK && game.screen==SETUP && controls_enabled && !game.pending;
+    if (knob == KNOB_HOLD && controls_enabled) {
         display(NEW_GAME_WAIT,"Waiting for Jetson");
         send_event(EVT_NEW_GAME,4,0);
-    }
-    if (knob == KNOB_CLICK && knob_enabled && !game.pending) {
-        if (game.screen==SETUP) {
-            send_event(EVT_SETUP,6,(uint16_t)game.elo);
-            display(CHECK_SETUP,"Checking initial position");
-        } else if (game.screen==WHITE) {
-            send_event(EVT_END_TURN,4,0);
-            display(CHECK_WHITE,"Waiting for Jetson");
-        } else if (game.screen==POSITION_MISMATCH) {
-            send_event(EVT_END_TURN,4,0);
-            display(RECHECK_POSITION,"Checking board position");
-        }
+    } else if (confirm_setup || (turn_pressed && game.screen==SETUP_RETRY)) {
+        send_event(EVT_SETUP,6,(uint16_t)game.elo);
+        display(CHECK_SETUP,"Checking initial position");
+    } else if (turn_pressed && turn_enabled) {
+        send_event(EVT_END_TURN,4,0);
+        if (game.screen==WHITE) display(CHECK_WHITE,"Waiting for Jetson");
+        else display(RECHECK_POSITION,"Checking board position");
     }
     if (game.dirty) {
         board_display(game.screen, game.info,

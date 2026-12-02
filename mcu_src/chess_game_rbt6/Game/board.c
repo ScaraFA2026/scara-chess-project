@@ -11,6 +11,8 @@ static volatile bool ready;
 static unsigned previous_ab;
 static int partial;
 static volatile int detents;
+static bool turn_sample, turn_down, turn_armed;
+static uint32_t turn_changed;
 static bool knob_sample, knob_down, knob_active;
 static Screen knob_screen;
 static uint32_t knob_changed, knob_started;
@@ -31,6 +33,7 @@ void board_init(void)
     GPIO_InitTypeDef gpio = {.Pin=ROT_A_GPIO_Pin|ROT_B_GPIO_Pin,.Mode=GPIO_MODE_INPUT,.Pull=GPIO_PULLUP};
     HAL_GPIO_Init(GPIOB, &gpio);
     previous_ab = read_ab();
+    turn_sample = turn_down = HAL_GPIO_ReadPin(BUTTON1_GPIO_Port, BUTTON1_Pin) == GPIO_PIN_RESET;
     knob_sample = knob_down = HAL_GPIO_ReadPin(ROT_BTN_GPIO_Port, ROT_BTN_Pin) == GPIO_PIN_RESET;
     ready = true;
 }
@@ -57,6 +60,20 @@ int board_detents(void)
     detents = 0;
     __set_PRIMASK(mask);
     return change;
+}
+bool board_turn_pressed(bool enabled)
+{
+    bool down = HAL_GPIO_ReadPin(BUTTON1_GPIO_Port, BUTTON1_Pin) == GPIO_PIN_RESET;
+    uint32_t now = HAL_GetTick();
+    if (down != turn_sample) {
+        turn_sample = down;
+        turn_changed = now;
+        turn_armed = down && enabled;
+    }
+    if (!enabled) turn_armed = false;
+    if (down == turn_down || now - turn_changed < 20U) return false;
+    turn_down = down;
+    return down && turn_armed;
 }
 KnobGesture board_knob_gesture(Screen screen, bool enabled)
 {
@@ -126,7 +143,7 @@ void board_display(Screen screen, const char *info, const char *state, unsigned 
     case WHITE: case CHECK_WHITE: snprintf(line,sizeof line,"TURN: WHITE"); break;
     case ROBOT: case POSITION_MISMATCH: case RECHECK_POSITION:
         snprintf(line,sizeof line,"TURN: BLACK"); break;
-    case SETUP: snprintf(line,sizeof line,"SETUP: Elo %u | CW +50 / CCW -50",elo); break;
+    case SETUP: case SETUP_RETRY: snprintf(line,sizeof line,"SETUP: Elo %u | CW +50 / CCW -50",elo); break;
     default: snprintf(line,sizeof line,"%s",state); break;
     }
     oled_clear(&screens,OLED_3);
@@ -137,6 +154,8 @@ void board_display(Screen screen, const char *info, const char *state, unsigned 
     oled_text(&screens,OLED_3,0,36,message);
     if (screen == FAILED && ack_late) {
         snprintf(line,sizeof line,"Jetson event ACK late");
+    } else if (screen == SETUP_RETRY) {
+        snprintf(line,sizeof line,"Press Button 1 to recheck setup");
     } else if (screen == SETUP) {
         snprintf(line,sizeof line,"Press knob to confirm setup");
     } else if (queen_pawn_squares[0]) {

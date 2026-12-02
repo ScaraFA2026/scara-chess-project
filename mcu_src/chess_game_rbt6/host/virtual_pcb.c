@@ -20,6 +20,7 @@
 #include <unistd.h>
 
 static int can_socket;
+static bool button1;
 static KnobGesture gesture;
 static void die(const char *what)
 {
@@ -87,6 +88,12 @@ bool board_send(unsigned id, const uint8_t *data, unsigned length)
 void board_init(void) {}
 void board_tick(void) {}
 int board_detents(void) { return 0; }
+bool board_turn_pressed(bool enabled)
+{
+    bool pressed = button1 && enabled;
+    button1 = false;
+    return pressed;
+}
 KnobGesture board_knob_gesture(Screen screen, bool enabled)
 {
     (void)screen;
@@ -134,7 +141,8 @@ int main(void)
             ssize_t size=read(STDIN_FILENO,keys,sizeof keys);
             if (size==0) break;
             if (size<0) { if(errno==EINTR) continue; die("stdin"); }
-            if (memchr(keys,'b',(size_t)size)) gesture=KNOB_CLICK;
+            if (memchr(keys,'b',(size_t)size)) button1=true;
+            if (memchr(keys,'k',(size_t)size)) gesture=KNOB_CLICK;
             if (memchr(keys,'n',(size_t)size)) gesture=KNOB_HOLD;
         }
         if ((fd[0].revents|fd[1].revents)&(POLLERR|POLLNVAL)) {
