@@ -14,7 +14,7 @@ import numpy as np
 from camera_preview import find_rgb_device, verify_rgb_stream
 from glare_replay import MODEL, expand, scores, square_images
 from rgb_profile import RGBControls
-from vision_processing import PieceClassifier, crop_batch, fen_placement, lock_marker_plane, local_log_contrast
+from vision_processing import PieceClassifier, crop_batch, fen_placement, lock_marker_plane, local_log_contrast, highlight_log_contrast
 from chessboard_detection import square_name
 
 START = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR"
@@ -77,7 +77,8 @@ def trial(args):
                     white=(cells.min(axis=3)>=250).mean(axis=(1,2)) if len(cells) else np.array([0.])
                     if not cv2.imwrite(str(out/f"{name}-{i+1}.png"),im):
                         raise OSError("Cannot save trial frame")
-                    for method, tensor in (("current",batch),("local_log_contrast",local_log_contrast(batch))):
+                    for method, tensor in (("current",batch),("local_log_contrast",local_log_contrast(batch)),
+                                           ("highlight_log_contrast",highlight_log_contrast(batch))):
                         pred=fen_placement(model.classify(tensor),args.top_left)
                         p=expand(pred)
                         row=dict(profile=name, repeat=i+1, method=method, controls=actual,

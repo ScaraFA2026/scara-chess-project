@@ -12,10 +12,10 @@ import numpy as np
 
 PACKAGE = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PACKAGE / "scripts"))
-from vision_processing import PieceClassifier, rectify_board, fen_placement, local_log_contrast
+from vision_processing import PieceClassifier, rectify_board, fen_placement, local_log_contrast, highlight_log_contrast
 
 MODEL = PACKAGE / "models/v6-team-rotation/model.json"
-METHODS = ("current", "mild_clahe", "gamma_1.6", "darkest_channel", "local_log_contrast")
+METHODS = ("current", "mild_clahe", "gamma_1.6", "darkest_channel", "local_log_contrast", "highlight_log_contrast")
 CLAHE = cv2.createCLAHE(clipLimit=1.5, tileGridSize=(3,3))
 
 
@@ -26,6 +26,8 @@ def inputs(images, method):
         gray = .65*gray + .35*enhanced.astype(np.float32)/255
     elif method == "gamma_1.6":
         gray = gray**1.6
+    elif method == "highlight_log_contrast":
+        return highlight_log_contrast(gray[:,None])
     elif method == "local_log_contrast":
         return local_log_contrast(gray[:,None])
     elif method == "darkest_channel":

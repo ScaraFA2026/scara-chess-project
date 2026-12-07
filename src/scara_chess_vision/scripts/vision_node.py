@@ -18,7 +18,7 @@ from sensor_msgs.msg import Image
 from inference_preview import InferencePreview
 from camera_preview import ContinuousRGB
 from training_review import ReviewQueue
-from vision_processing import BoardNotVisible, PieceClassifier, crop_batch, fen_placement, lock_marker_plane, local_log_contrast
+from vision_processing import BoardNotVisible, PieceClassifier, crop_batch, fen_placement, lock_marker_plane, local_log_contrast, highlight_log_contrast
 
 
 class VisionNode(Node):
@@ -36,7 +36,7 @@ class VisionNode(Node):
         self.classifier = None
         self.glare_preprocess = self.declare_parameter(
             "glare_preprocessing", os.getenv("SCARA_GLARE_PREPROCESS", "current")).value
-        if self.glare_preprocess not in ("current", "local_log_contrast"):
+        if self.glare_preprocess not in ("current", "local_log_contrast", "highlight_log_contrast"):
             raise ValueError("Unknown glare preprocessing: " + self.glare_preprocess)
         self.result = self.create_publisher(Observation, "chess/vision/result", 10)
         self.create_subscription(VisionRequest, "chess/vision/request", self.on_request, 10)
@@ -71,6 +71,8 @@ class VisionNode(Node):
         batch = crop_batch(frame, self.marker_plane)
         if self.glare_preprocess == "local_log_contrast":
             batch = local_log_contrast(batch)
+        elif self.glare_preprocess == "highlight_log_contrast":
+            batch = highlight_log_contrast(batch)
         labels = self.classifier.classify(batch)
         orientation = self.value("top_left")
         fen = fen_placement(labels, orientation)

@@ -83,6 +83,16 @@ def local_log_contrast(batch):
     return (.7 * gray + .3 * np.clip(.5 + .4 * residual, 0, 1))[:, None]
 
 
+def highlight_log_contrast(batch):
+    """Apply local correction only when at least 10% of the crop center is near white."""
+    active = (batch[:, 0, 24:72, 24:72] >= 250 / 255).mean(axis=(1, 2)) >= .10
+    if not active.any():
+        return batch
+    result = batch.copy()
+    result[active] = local_log_contrast(batch[active])
+    return result
+
+
 class PieceClassifier:
     """An unset model blocks game setup. Export metadata fixes both heads' meanings."""
 

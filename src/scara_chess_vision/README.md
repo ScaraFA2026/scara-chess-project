@@ -61,3 +61,15 @@ Before collecting a training set, repeat the winning camera/light configuration 
 On the 31 previously held-out boards, the normal V6 pipeline identified the correct piece and team on 382/384 occupied squares. With one synthetic sharp achromatic reflection per crop, it identified 169/384. Mild CLAHE also scored 169, gamma 1.6 scored 144, darkest-channel grayscale scored 166, and the local log-contrast blend scored 185. The blend preserved 382/384 on the originals. Reducing simulated exposure by one stop gave 168/384 with the default pipeline. Attenuating only the simulated reflection by 85% gave 330/384. That last number describes a sensitivity experiment; actual polarizer or lighting gains need measurement.
 
 The trial scores both the original and local log-contrast pipelines on each saved PNG. To select the latter in the built game, set `SCARA_GLARE_PREPROCESS=local_log_contrast`. The default remains `current`. Compare occupied pieces, empty-square false positives and team flips. The one Dec 2 rejection ZIP available locally at the start of this experiment showed a hand covering the disputed squares. Its expected position is unreviewed.
+
+### Field replay on the 49 Jetson rejection captures
+
+Four sessions supplied 49 archives. Of these, 35 had an unreviewed expected placement and 14 had no position reference. The tool can replay all 49. On the 35 with a reference, the following counts measure agreement, including repeated retries of the same positions.
+
+| Pipeline | All squares / 2,240 | Expected occupied / 1,109 | Expected empty / 1,131 |
+| --- | ---: | ---: | ---: |
+| Deployed V6 | 2,182 | 1,076 | 1,106 |
+| Always apply local contrast | 2,171 | 1,089 | 1,082 |
+| Apply local contrast only to bright centers | 2,190 | 1,082 | 1,108 |
+
+The new `highlight_log_contrast` option uses the bounded local correction only when at least 10% of the center 48×48 grayscale pixels reach 250/255. The room archives informed this rule, so they give retrospective evidence. The exposure trial now compares all three pipelines on each frame. To test the selective version in the built game, use `SCARA_GLARE_PREPROCESS=highlight_log_contrast`. Confirm the result on a fresh unobstructed layout in the room before selecting a default.
