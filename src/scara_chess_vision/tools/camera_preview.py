@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """Preview the RealSense RGB camera using the Jetson's OpenCV/V4L2 stack."""
 
+from contextlib import ExitStack
 import argparse
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -10,6 +12,8 @@ from threading import Condition, Event, Thread
 import time
 
 import cv2
+
+from rgb_profile import RGBControls
 
 
 def find_rgb_device():
@@ -27,6 +31,14 @@ def find_rgb_device():
     raise RuntimeError("No RealSense RGB device found. Check USB and v4l2-ctl --list-devices.")
 
 
+def verify_rgb_stream(camera, frame):
+    fourcc = int(camera.get(cv2.CAP_PROP_FOURCC))
+    fmt = fourcc.to_bytes(4, "little").decode("ascii", errors="replace")
+    fps = camera.get(cv2.CAP_PROP_FPS)
+    if frame is None or frame.shape != (480, 640, 3) or fmt != "YUYV" or not 29.5 <= fps <= 30.5:
+        raise RuntimeError(f"Expected 640x480 YUYV at 30 fps; got {fmt}, {fps} fps, shape {getattr(frame,'shape',None)}")
+
+
 class ContinuousRGB:
     """Keep exposure running and supply fresh frames to button and preview requests."""
 
@@ -42,6 +54,7 @@ class ContinuousRGB:
 
     def _capture(self):
         while not self.stop.is_set():
+            controls = ExitStack()
             camera = None
             try:
                 device = self.device or find_rgb_device()
@@ -53,6 +66,12 @@ class ContinuousRGB:
                 camera.set(cv2.CAP_PROP_FRAME_HEIGHT, 480)
                 camera.set(cv2.CAP_PROP_FPS, 30)
                 camera.set(cv2.CAP_PROP_BUFFERSIZE, 1)
+                profile = os.environ.get("SCARA_RGB_PROFILE")
+                if profile:
+                    # Apply after negotiation, on every reconnect. Restore before closing.
+                    ok, initial = camera.read()
+                    verify_rgb_stream(camera, initial if ok else None)
+                    controls.enter_context(RGBControls(device).locked(json.loads(Path(profile).read_text())))
                 # Discard the first second of frames after each camera open.
                 ready_at = time.monotonic() + 1
                 while not self.stop.is_set():
@@ -69,8 +88,17 @@ class ContinuousRGB:
                     self.frame, self.error = None, str(error)
                     self.changed.notify_all()
             finally:
-                if camera is not None:
-                    camera.release()
+                try:
+                    controls.close()
+                except Exception as error:
+                    with self.changed:
+                        self.frame, self.error = None, str(error)
+                        self.changed.notify_all()
+                    print(self.error, file=sys.stderr, flush=True)
+                    self.stop.set()
+                finally:
+                    if camera is not None:
+                        camera.release()
             self.stop.wait(1)
 
     def fresh_frame(self):

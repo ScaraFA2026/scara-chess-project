@@ -1,0 +1,18 @@
+{
+  "model": "chess_v6_team_rotation.onnx",
+  "piece_logits": "piece_logits",
+  "team_logit": "team_logit",
+  "piece_classes": [
+    "p",
+    "n",
+    "b",
+    "r",
+    "q",
+    "k",
+    "."
+  ],
+  "positive_team": "white",
+  "checkpoint_sha256": "62cf88718321aa8c9b67f8f2c4f10531ebcb882b094423f3673aba7f77937ddf",
+  "training_run": "v6_team_rotation_209",
+  "preprocessing": "v6_team_rotation"
+}

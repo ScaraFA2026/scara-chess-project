@@ -4,7 +4,7 @@ set -eo pipefail
 cd "$(dirname "$0")"
 source /opt/ros/humble/setup.bash
 source install/setup.bash
-manifest=${SCARA_MODEL_MANIFEST:-$HOME/.local/share/scara-chess/v6-team-rotation/model.json}
+manifest=${SCARA_MODEL_MANIFEST:-$PWD/src/scara_chess_vision/models/v6-team-rotation/model.json}
 port=${SCARA_PREVIEW_PORT:-8765}
 python3 - "$manifest" <<'PY'
 import sys

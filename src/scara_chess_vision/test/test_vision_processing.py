@@ -116,3 +116,40 @@ def test_blank_frame_cannot_lock():
     calibration = Path(__file__).resolve().parents[1] / "tools/realsense_color_calibration.json"
     with pytest.raises(BoardNotVisible, match="empty board"):
         lock_marker_plane(frame, calibration, 31.75, 63.0)
+
+
+@pytest.mark.parametrize("fail_gain", [False, True])
+def test_manual_profile_restores_controls_on_partial_failure(monkeypatch, fail_gain):
+    from rgb_profile import RGBControls
+    initial = dict(auto_exposure=3, exposure_time_absolute=166, gain=48,
+                   white_balance_automatic=1, white_balance_temperature=4600)
+    state = initial.copy()
+
+    def v4l2(self, arg):
+        if arg == "--list-ctrls":
+            return "\n".join(f"{key} 0x1234 (int) : min=0 max=10000 step=1 value={val}"
+                             for key,val in state.items())
+        if arg.startswith("--get-ctrl="):
+            name=arg.split("=")[1]
+            return f"{name}: {state[name]}"
+        _,name,value=arg.split("=")
+        if name=="gain" and fail_gain and int(value)==0:
+            raise RuntimeError("camera rejected gain")
+        if name in ("gain","exposure_time_absolute"):
+            assert state["auto_exposure"]==1
+        if name=="white_balance_temperature":
+            assert state["white_balance_automatic"]==0
+        state[name]=int(value)
+
+    monkeypatch.setattr(RGBControls, "run", v4l2)
+    controls=RGBControls("/dev/mock")
+    profile=controls.profile(4,controls.snapshot())
+    assert profile["exposure"]==40
+    if fail_gain:
+        with pytest.raises(RuntimeError,match="rejected gain"):
+            with controls.locked(profile):
+                pytest.fail("failed control should abort")
+    else:
+        with controls.locked(profile):
+            assert state["auto_exposure"]==1 and state["exposure_time_absolute"]==40
+    assert state==initial
