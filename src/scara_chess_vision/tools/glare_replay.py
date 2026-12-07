@@ -12,7 +12,7 @@ import numpy as np
 
 PACKAGE = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PACKAGE / "scripts"))
-from vision_processing import PieceClassifier, rectify_board, fen_placement
+from vision_processing import PieceClassifier, rectify_board, fen_placement, local_log_contrast
 
 MODEL = PACKAGE / "models/v6-team-rotation/model.json"
 METHODS = ("current", "mild_clahe", "gamma_1.6", "darkest_channel", "local_log_contrast")
@@ -27,11 +27,7 @@ def inputs(images, method):
     elif method == "gamma_1.6":
         gray = gray**1.6
     elif method == "local_log_contrast":
-        # A bounded single-scale Retinex-style candidate. Preserve most of the
-        # trained luminance signal, including dark versus light team markings.
-        surround = np.stack([cv2.GaussianBlur(g, (0,0), 10) for g in gray])
-        residual = np.log(gray+.04) - np.log(surround+.04)
-        gray = .7*gray + .3*np.clip(.5+.4*residual,0,1)
+        return local_log_contrast(gray[:,None])
     elif method == "darkest_channel":
         gray = images.min(axis=3).astype(np.float32)/255
     return gray[:,None]

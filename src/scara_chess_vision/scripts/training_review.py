@@ -26,9 +26,9 @@ class ReviewQueue:
         self.session = str(uuid4())
         self.recent = OrderedDict()
 
-    def remember(self, request_id, frame, plane, orientation, predicted, checkpoint, timestamp):
+    def remember(self, request_id, frame, plane, orientation, predicted, checkpoint, timestamp, glare_preprocessing="current"):
         # ROS callbacks run sequentially; the camera supplies a new array per read.
-        self.recent[request_id] = (frame, plane, orientation, predicted, checkpoint, timestamp)
+        self.recent[request_id] = (frame, plane, orientation, predicted, checkpoint, timestamp, glare_preprocessing)
         if len(self.recent) > 8:
             self.recent.popitem(last=False)
 
@@ -37,13 +37,13 @@ class ReviewQueue:
         destination = self.directory / (source_id + '.zip')
         if destination.exists():
             return destination
-        frame, plane, orientation, predicted, checkpoint, timestamp = self.recent[request.id]
+        frame, plane, orientation, predicted, checkpoint, timestamp, glare_preprocessing = self.recent[request.id]
         rectified = rectify_board(frame, plane)
         meta = dict(capture_session_id=self.session, source_image_id=source_id, request_id=request.id,
                     captured_at_utc=datetime.fromtimestamp(timestamp, timezone.utc).isoformat(),
                     reason=request.reason, predicted_placement=predicted,
                     expected_placement=request.expected_placement or None, label_status="unreviewed",
-                    model_checkpoint_sha256=checkpoint, marker_to_image=plane.tolist(), top_left=orientation)
+                    model_checkpoint_sha256=checkpoint, glare_preprocessing=glare_preprocessing, marker_to_image=plane.tolist(), top_left=orientation)
         self.directory.mkdir(parents=True, exist_ok=True)
         with NamedTemporaryFile(dir=self.directory, suffix='.partial', delete=False) as tmp:
             partial = Path(tmp.name)

@@ -75,6 +75,14 @@ def gated_stretch(batch):
     return (1 - weight) * batch + weight * stretched
 
 
+def local_log_contrast(batch):
+    """Bounded local illumination correction, shared by replay and live V6."""
+    gray = batch[:, 0]
+    surround = np.stack([cv2.GaussianBlur(g, (0, 0), 10) for g in gray])
+    residual = np.log(gray + .04) - np.log(surround + .04)
+    return (.7 * gray + .3 * np.clip(.5 + .4 * residual, 0, 1))[:, None]
+
+
 class PieceClassifier:
     """An unset model blocks game setup. Export metadata fixes both heads' meanings."""
 

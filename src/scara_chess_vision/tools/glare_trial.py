@@ -14,7 +14,7 @@ import numpy as np
 from camera_preview import find_rgb_device, verify_rgb_stream
 from glare_replay import MODEL, expand, scores, square_images
 from rgb_profile import RGBControls
-from vision_processing import PieceClassifier, crop_batch, fen_placement, lock_marker_plane
+from vision_processing import PieceClassifier, crop_batch, fen_placement, lock_marker_plane, local_log_contrast
 from chessboard_detection import square_name
 
 START = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR"
@@ -72,18 +72,21 @@ def trial(args):
                     # Drain frames queued while the previous inference ran.
                     for _ in range(3):
                         im=frame(camera)
-                    pred=fen_placement(model.classify(crop_batch(im,plane)),args.top_left)
-                    p=expand(pred)
+                    batch=crop_batch(im,plane)
                     cells=square_images(im,plane)[masks,24:72,24:72]
                     white=(cells.min(axis=3)>=250).mean(axis=(1,2)) if len(cells) else np.array([0.])
-                    row=dict(profile=name, repeat=i+1,controls=actual, measured_fps=round(fps,2),placement=pred,
-                             errors={f"{'abcdefgh'[j%8]}{8-j//8}":f"{truth[j]}>{p[j]}" for j in range(64) if p[j]!=truth[j]},
-                             worst_occupied_center_near_white_pct=round(float(white.max())*100,2),**scores(p,truth))
                     if not cv2.imwrite(str(out/f"{name}-{i+1}.png"),im):
                         raise OSError("Cannot save trial frame")
-                    with (out/"scores.jsonl").open("a") as f:
-                        f.write(json.dumps(row)+"\n")
-                    print(name,i+1,row["correct"],"/ 64; errors",row["errors"],"near-white %",row["worst_occupied_center_near_white_pct"])
+                    for method, tensor in (("current",batch),("local_log_contrast",local_log_contrast(batch))):
+                        pred=fen_placement(model.classify(tensor),args.top_left)
+                        p=expand(pred)
+                        row=dict(profile=name, repeat=i+1, method=method, controls=actual,
+                                 measured_fps=round(fps,2), placement=pred,
+                                 errors={f"{'abcdefgh'[j%8]}{8-j//8}":f"{truth[j]}>{p[j]}" for j in range(64) if p[j]!=truth[j]},
+                                 worst_occupied_center_near_white_pct=round(float(white.max())*100,2),**scores(p,truth))
+                        with (out/"scores.jsonl").open("a") as f:
+                            f.write(json.dumps(row)+"\n")
+                        print(name,method,i+1,row["correct"],"/ 64; errors",row["errors"],"near-white %",row["worst_occupied_center_near_white_pct"])
         print("Saved camera profiles, original PNGs and scores in",out)
     finally:
         camera.release()

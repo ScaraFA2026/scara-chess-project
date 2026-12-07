@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Classify fresh frames from a continuously streaming RealSense RGB camera."""
 
+import os
 from pathlib import Path
 import sys
 import time
@@ -17,7 +18,7 @@ from sensor_msgs.msg import Image
 from inference_preview import InferencePreview
 from camera_preview import ContinuousRGB
 from training_review import ReviewQueue
-from vision_processing import BoardNotVisible, PieceClassifier, crop_batch, fen_placement, lock_marker_plane
+from vision_processing import BoardNotVisible, PieceClassifier, crop_batch, fen_placement, lock_marker_plane, local_log_contrast
 
 
 class VisionNode(Node):
@@ -33,6 +34,10 @@ class VisionNode(Node):
         self.marker_plane = None
         self.locked_shape = None
         self.classifier = None
+        self.glare_preprocess = self.declare_parameter(
+            "glare_preprocessing", os.getenv("SCARA_GLARE_PREPROCESS", "current")).value
+        if self.glare_preprocess not in ("current", "local_log_contrast"):
+            raise ValueError("Unknown glare preprocessing: " + self.glare_preprocess)
         self.result = self.create_publisher(Observation, "chess/vision/result", 10)
         self.create_subscription(VisionRequest, "chess/vision/request", self.on_request, 10)
         self.review = ReviewQueue(self.declare_parameter("review_directory", str(
@@ -63,7 +68,10 @@ class VisionNode(Node):
             raise RuntimeError("Camera stream dimensions changed; lock the board again")
         if self.classifier is None:
             self.classifier = PieceClassifier(self.value("model_manifest"))
-        labels = self.classifier.classify(crop_batch(frame, self.marker_plane))
+        batch = crop_batch(frame, self.marker_plane)
+        if self.glare_preprocess == "local_log_contrast":
+            batch = local_log_contrast(batch)
+        labels = self.classifier.classify(batch)
         orientation = self.value("top_left")
         fen = fen_placement(labels, orientation)
         if self.preview:
@@ -110,7 +118,7 @@ class VisionNode(Node):
                 captured_at = time.time()
                 response.placement = self.classify_frame(frame)
                 self.review.remember(request.id, frame, self.marker_plane, self.value("top_left"),
-                                     response.placement, self.classifier.checkpoint_sha256, captured_at)
+                                     response.placement, self.classifier.checkpoint_sha256, captured_at, self.glare_preprocess)
         except BoardNotVisible as error:
             response.retryable_lock = True
             response.error = str(error)
