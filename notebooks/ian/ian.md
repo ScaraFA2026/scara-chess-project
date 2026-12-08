@@ -6,13 +6,15 @@
 
 **Teaching assistant** · Abdullah Allawad
 
-I designed the controller PCB, handled breadboarding and electrical integration, and developed the embedded firmware with Nithin. Michael designed, fabricated, assembled, and integrated the mechanical system. Nithin led the vision and Jetson work and shared firmware development and debugging with me.
+About 18 seconds into our bench video, the electromagnet lets go of the chess piece. Getting to that release took a breadboard, a reduced harness, and a preset move started from a manual zero. To play a game, the arm still had to find its own reference, reach squares across the board, and recover when a move went wrong.
 
-I assembled these retrospective entries on December 7, 2026 from project reports, CAD outputs, repository history, and our final-report handoff. Dates identify the report, commit, dataset, or checkpoint cited in each entry. I had no dated TA meeting notes or feedback transcript in the records used here. I recorded changes after Design Review where my progress report documents them.
+I designed the controller PCB and handled breadboarding and electrical integration. Nithin and I developed and debugged the firmware together. He led vision and Jetson integration. Michael designed, fabricated, assembled, and integrated the arm.
+
+I assembled this retrospective on December 7, 2026 from project reports, CAD outputs, repository history, and our final-report handoff. The entry dates identify the supporting records or checkpoints. Dated TA meeting notes were unavailable. The October 2 and November 2 entries document my follow-through after Design Review.
 
 ## 2026-09-18 · Proposal checkpoint — partitioning the system
 
-**Objective.** Move chess pieces between known board squares with a two-link arm. The planar joints position the pickup point, the vertical axis lowers the electromagnet, and the wrist compensates for rotation of the two planar links.
+A single transfer gave us a concrete design problem. The two planar joints had to bring the magnet over a square, the lift had to lower it onto the piece, and the wrist had to compensate for the change in heading as the arm moved.
 
 **Design decision.** The project split the camera and game workload from the actuator workload. The Jetson Orin Nano would recognize the board and plan transfers. The STM32 would command the drives, read switches and operator inputs, update the displays, and report motion completion and faults. That made it possible for us to exercise actuator commands on the bench while camera integration was still underway.
 
@@ -47,7 +49,7 @@ I assembled these retrospective entries on December 7, 2026 from project reports
 
 ## 2026-10-29 · Firmware commits — a repeatable arm test
 
-**Objective.** Exercise the embedded motion path before depending on camera commands. Nithin and I shared the firmware work. I integrated the PCB build profile, added a button-started arm test with a serial/CAN console, and added support for the Mac mjbots CAN FD adapter.
+Once we could command each interface separately, I wanted a way to start the same arm test with a button and see what happened in the serial/CAN console. I integrated the PCB build profile, added that test, and added support for the Mac mjbots CAN FD adapter. Nithin and I shared the firmware work. The button path gave us a repeatable starting point while camera integration continued.
 
 **Build observations.** The Nucleo used the G474RE target. The custom G474RB build used a 128 KiB flash map and an external 8 MHz clock. My November 3 report recorded a 109,916-byte debug image and a 64,724-byte release image. The release image left 131,072 − 64,724 = 66,348 bytes in flash. Both images linked. A standalone boot check still needed a power cycle with the debugger disconnected.
 
@@ -92,7 +94,7 @@ I assembled these retrospective entries on December 7, 2026 from project reports
 
 **Setup and objective.** Michael assembled the arm. Nithin and I used the Nucleo and a reduced harness for a preset move so we could focus on pickup and release. We started from a manual zero and commanded 70 mm of vertical travel and −0.15 output revolutions on each planar joint.
 
-**Observation.** The electromagnet picked up and carried the piece. Tape on the metal pickup face helped with release. The video shows the piece in transit at about 14 s, release at about 18 s, and the arm back over the bench by about 30 s. This demonstrated a preset pickup and release. Camera-directed motion and repeated, scored placement were still open at this checkpoint.
+The video shows the piece in transit at about 14 s. Tape on the metal pickup face helped it release at about 18 s. By about 30 s the arm was back over the bench. That run gave us a working preset move. The next challenge was to start from a repeatable home reference and reach a square picked by the game.
 
 ![Two bench video frames showing the chess piece in transit and being released](figures/preset-transfer-frames.png)
 
@@ -108,7 +110,7 @@ I assembled these retrospective entries on December 7, 2026 from project reports
 
 ## 2026-11-24 · Calibration dataset — storing poses relative to home
 
-**Objective.** Let a fresh joint home reference recover the square poses used in a game. The team recorded a complete 64-square calibration dataset. With Nithin I worked on the embedded movement that uses these joint targets.
+The preset move started at a manual zero. For a game we needed a reference the arm could find again. The team recorded the first complete 64-square calibration dataset. Nithin and I worked on the embedded motion that uses those targets.
 
 **Calculation.** For each joint, `stored offset = mean joint position at the square − mean startup joint position`. At run time, `commanded position = fresh home position + stored offset`. Each term uses joint output revolutions and the same sign convention. The home-relative table can account for the changed reference after a fresh home. A board rotation still requires poses for the new board geometry.
 
@@ -120,11 +122,15 @@ I assembled these retrospective entries on December 7, 2026 from project reports
 
 **Reported observation.** The worst observed return deviation was within 3 mm over approximately 100 trials. The record available to me has no individual readings, measurement directions, uncertainty, or per-square coverage. A single indicator direction is evidence for return repeatability along that direction. Checking the 3.0 mm radial requirement across the board would require settled offsets `Δx` and `Δy` relative to each target center and `r = √(Δx² + Δy²)` in millimeters.
 
-**Evidence.** November 29 presentation handoff and December test summary.
+![Dial gauge on a separate stand beside the arm, with its probe pointing toward the pickup point](figures/dial-gauge-setup.png)
+
+*Figure 6. The team’s return-position setup, reproduced from Figure 5 of the final report. The dial gauge reads displacement along the probe axis.*
+
+**Evidence.** November 29 presentation handoff and final report §3.1.
 
 ## 2026-11-30 · Rotated-board dataset — placement lookup follow-up
 
-**Observation.** A new calibration dataset was recorded with the board rotated. The integrated transfer results later included unsuccessful placements that I attributed to the lookup table. I rehomed the affected part of the arm. The available records do not identify the affected squares or record a post-correction success count.
+The rotated board got its own calibration dataset. In the integrated tests I traced unsuccessful placements to the lookup table and rehomed the affected part of the arm. The useful question for the next run was whether the same square still missed after rehoming. The affected square IDs and a post-correction success count are missing from the test summary.
 
 **Follow-up.** Repeat the same failed source and destination pairs after rehome. Log the table version, physical board orientation, requested joint offsets, and resulting square so a bad pose entry can be traced separately from a home reference problem.
 
@@ -152,7 +158,7 @@ Accepted move → home Z and planar joints → approach → lower Z → energize
               → release → rehome Z → return and unwind wrist → rehome planar joints → confirm STOP → DONE
 ~~~
 
-*Figure 6. Simplified transfer flow based on the shared game and motion code. Fault handling can terminate the move and suppress DONE.*
+*Figure 7. Simplified transfer flow based on the shared game and motion code. Fault handling can terminate the move and suppress DONE.*
 
 **Command calculations.** The lift uses 200 full steps/rev, 16 microsteps/full step, and an 8 mm/rev screw lead. The conversion is `(200 × 16)/8 = 400 pulses/mm`. At 8,000 pulses/s the commanded lift speed is `8,000/400 = 20 mm/s`. Those commands provide pulse counts and rates. Loaded displacement and missed steps require a physical measurement.
 
@@ -181,14 +187,18 @@ These are team-reported observations consolidated during final-report preparatio
 | Joint sensing | Independent AS5048A encoders omitted | The independent ±0.05° sensing target was left unverified. |
 | Vision integration, led by Nithin | 96.31% recall and 95.2% F1 reported after V3 retraining on the camera-capture evaluation | Reported recall exceeded the 90% target. This was Nithin’s evaluation. |
 
-A successful transfer required the intended piece to be picked up, carried without dropping it or disturbing neighboring pieces, and released upright in the intended square without intervention. The 97/100 result is the recorded run. The lookup-table recovery has no separate success count.
+![Bar chart of the integrated test showing 97 correct placements and 3 unsuccessful placements](figures/integrated-transfer-results.png)
 
-For a repeat test I would log the controller target and firmware commit, loaded rail currents and probe points, CAN frames sent and received, and each transfer’s source, destination, and failure stage. For operator inputs I would timestamp raw edges and accepted events and tally rotary false counts independently from misses.
+*Figure 8. Aggregate counts from the team’s final report, Figure 7. The vertical axis counts placements. Each attempt included pickup, transit without a drop or a disturbed neighbor, and upright release in the intended square without intervention. The lookup-table recovery has no separate success count.*
+
+The final report also records passing host checks for acknowledgments, step interrupts, pickup, release, return to home, and device faults on both controller configurations. Those checks let us exercise the sequence and fault paths in software alongside the physical transfer results.
+
+The bench demo recorded one release. The integrated run recorded 97 complete transfers under a definition that included pickup, transit, and upright placement. The three failures are where I would start a rerun. For each attempt I would record the source and destination squares, table version, home status, and the stage where the move failed. For the electrical checks I would log the controller target, firmware commit, loaded rail currents and probe points, and CAN frame counts. For the controls I would record raw edges and accepted events so I could measure latency and separate missed inputs from rotary false counts.
 
 ## Source record and acknowledgments
 
-- Team proposal (September 18), design document (October 2), C.2 board and fabrication review (November 1–2), my individual progress report (November 3), partner wiring handoff (November 5), presentation handoff (November 29), Nucleo wiring handoff (December 1), and final-report context (December 7).
-- Figures 1–5 use the diagrams, renders, and video frames preserved in my November 3 progress report. Figure 5 credits Nithin’s demo record. Figure 6 summarizes the shared repository implementation.
+- Team proposal (September 18), design document (October 2), C.2 board and fabrication review (November 1–2), my individual progress report (November 3), partner wiring handoff (November 5), presentation handoff (November 29), Nucleo wiring handoff (December 1), and the team final report and final-report context (December 7).
+- Figures 1–5 come from my November 3 progress report. Figure 5 uses Nithin’s demo frames. Figures 6 and 8 reproduce team final-report figures, and Figure 7 summarizes the shared repository implementation.
 - I used Codex to help assemble these retrospective entries from project evidence. The October `codex/ians-codex-code` work included AI-assisted development. The code links identify recorded changes, and the notebook credits shared firmware work to Nithin and me.
 
 [pcb-profile]: https://github.com/ScaraFA2026/scara-chess-project/commit/a01c9f9e294dec293ae0ad1dc463dc007a6aa5c3
