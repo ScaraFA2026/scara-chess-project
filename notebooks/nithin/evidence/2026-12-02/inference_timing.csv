@@ -1,0 +1,7 @@
+model,device,batch_size,repeats,warmups,median_ms,p95_ms,scope
+v3,cpu,64,30,5,41.59143700962886,43.6757605697494,"96x96 RGB crops already in memory through preprocessing and decoded labels; excludes disk, camera, geometry and cropping"
+v3,mps,64,30,5,16.09362504677847,19.195160409435626,"96x96 RGB crops already in memory through preprocessing and decoded labels; excludes disk, camera, geometry and cropping"
+v4,cpu,64,30,5,41.0434789955616,42.145568918203935,"96x96 RGB crops already in memory through preprocessing and decoded labels; excludes disk, camera, geometry and cropping"
+v4,mps,64,30,5,16.635728999972343,19.10733122495003,"96x96 RGB crops already in memory through preprocessing and decoded labels; excludes disk, camera, geometry and cropping"
+v6,cpu,64,30,5,193.97702103015035,194.97372294426896,"96x96 RGB crops already in memory through preprocessing and decoded labels; excludes disk, camera, geometry and cropping"
+v6,mps,64,30,5,16.91079151351005,19.87246033386327,"96x96 RGB crops already in memory through preprocessing and decoded labels; excludes disk, camera, geometry and cropping"
