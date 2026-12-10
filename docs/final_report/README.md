@@ -4,7 +4,7 @@ Prepared December 9, 2026 for the teammate continuing Team 8’s ECE 445 final r
 
 ## Start here
 
-Edit [ECE445_Final_Report.docx](ECE445_Final_Report.docx). The matching [PDF](ECE445_Final_Report.pdf) is the last checked export, dated December 7. It has **20 physical pages total**, including front matter, references and appendices. The main text is 12 pages. Keep the requested 20-page total and update the contents, captions and cross-references after editing.
+Edit [ECE445_Final_Report.docx](ECE445_Final_Report.docx). The matching [PDF](ECE445_Final_Report.pdf) is the last checked export, dated December 9. It has **12 pages of main text** and **26 physical pages total**, including front matter, references and the complete A3 schematic appendix. The latest revision follows the supplied **20-page body limit**, excluding references and appendices. Keep that body limit and update the contents, captions and cross-references after editing.
 
 Use the first-person team voice, quantitative results and IEEE citations. Read the [final report guidelines](reference/ECE_445_Final_Report_Guidelines.pdf) before final export. Grading references are the [technical rubric](https://courses.grainger.illinois.edu/ece445/documents/grading_rubrics/FR_evalsheet2.pdf) and [formatting checklist](https://courses.grainger.illinois.edu/ece445/documents/grading_rubrics/FR_evalsheet_english.pdf).
 
@@ -82,8 +82,8 @@ PCB and Nucleo home-switch mappings differ. CAN uses 1 Mbit/s arbitration and 5 
 
 ## Budget and remaining work
 
-Estimated labor is **15 hours/week/member**. The report assumes October 1 through December 2, nine weeks, giving **135 hours each** and **405 team hours**. At $20/h with the course’s 2.5 multiplier, labor is **$20,250.00**. Hardware budget is **$1,588.58**, giving **$21,838.58** combined. The design budget includes substituted parts and lacks separate paid/retail prices for some items.
+Estimated labor is **15 hours/week/member**. The report assumes October 1 through December 2, nine weeks, giving **135 hours each** and **405 team hours**. At $20/h with the course’s 2.5 multiplier, labor is **$20,250.00**. The revised final-build BOM has a **$1,139.11 priced subtotal**, with missing prices explicitly marked. Labor plus priced hardware is **$21,389.11**, with the unpriced components still to be added. The original $1,588.58 hardware budget described an earlier configuration.
 
 The most valuable remaining additions are the maximum update interval, complete dial-gauge protocol, vision counts/averaging, and explanations of missed inputs. Magnet electrical testing and independent output-angle verification were not completed.
 
-Export the edited DOCX to PDF, check each page, update the contents and captions, and verify the requested 20-page total.
+See [REVISION_NOTES.md](REVISION_NOTES.md) for the rubric changes and remaining measurements/prices. The portable builder, simulation and diagram sources are in [source](source/README.md). Export the edited DOCX to PDF, check each page and update the contents and captions.
