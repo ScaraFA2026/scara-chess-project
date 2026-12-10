@@ -12,3 +12,5 @@ Python authoring requires python-docx. Diagram generation requires ReportLab. Co
 4. Refresh the contents in Word or LibreOffice and export to PDF. Check every page, including the landscape sheets.
 
 `toc_pages.json` holds verified cached page numbers for the delivered DOCX. Update it if pagination changes. Citations are numbered automatically in first-use order. Update prices and their basis in the JSON register, which drives both report cost tables. Preserve the distinction between quoted prices, reported costs and purchasing allowances.
+
+The corrected loop graph preserves every original pixel outside two label rectangles. Its [edit record](assets/loop-frequency-corrected-provenance.json) records the built-in image-tool prompt, masks and zero changed data pixels. The original supplied PNG remains in `reference/loop-frequency-original.png`. The owner confirmed that its simulated labels were a typo.

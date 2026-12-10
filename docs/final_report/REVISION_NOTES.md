@@ -3,6 +3,7 @@
 Updated December 9, 2026. The checked report has **10 main-text pages and exactly 20 physical pages**, including front matter, references and appendices, meeting the owner’s stricter total-page limit.
 
 - Kept the reported V3 camera-replay results of 96.31% recall and 95.2% F1. Captures came from real board runs on the Jetson and were scored against hand-labeled ground truth. The displayed graph covers 100 images; the team reports 1,000 trials overall. Raw counts, averaging convention and checkpoint identifier are unavailable.
+- Added the supplied 500-trial main-loop graph in section 3.2. The owner confirmed that “simulated” was a caption typo. Removed that word from legend/footer, preserving every pixel outside those label regions. The graph reports 475/500 at or below 50 Hz; the text distinguishes this statistic from the ≥50 Hz requirement. Renumbered subsequent figures.
 - Credited the dial gauge at the electromagnet as the physical positioning test. The reported return deviation was within 3 mm in about 100 trials. The probe-direction result does not separately establish two-axis radial error or the 0.10 mm numerical allocation.
 - Removed the separate conditional positioning simulation and its graph at the owner’s request. Kept the analytical design budget, clearly distinguished from measurements.
 - Replaced unavailable-measurement TODOs with final statements of what was tested and what remains unverified. Appendix A procedures describe acceptance methods, not additional completed experiments.

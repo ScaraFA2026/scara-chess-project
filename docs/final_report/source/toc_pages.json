@@ -9,7 +9,7 @@
   "3. Design Verification": 6,
   "3.1 End-effector positioning": 6,
   "3.2 Supervisory loop timing": 6,
-  "3.3 Vision accuracy and inference time": 6,
+  "3.3 Vision accuracy and inference time": 7,
   "3.4 V3 retraining and live testing": 7,
   "3.5 Integrated pick-and-place trials": 8,
   "4. Costs and Schedule": 9,

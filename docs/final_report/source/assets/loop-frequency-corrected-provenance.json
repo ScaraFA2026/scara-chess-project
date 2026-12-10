@@ -1,0 +1,25 @@
+{
+  "original_attachment": "/var/folders/hs/s3tlrpdj4y7fxf2kdxpdvqcw0000gn/T/codex-clipboard-5792277e-3788-4154-9549-b4347435fb04.png",
+  "correction": "Owner confirmed the chart came from 500 STM32 print-log trials and that simulated was a caption typo. Removed only simulated labels.",
+  "edit_mode": "Built-in image_gen text edit; only the two label regions were composited onto the original to preserve exact data pixels.",
+  "prompt": "Remove (simulated) from STM32 main loop legend, and SIMULATED DATA from footer. Preserve all trace coordinates, markers, axes and counts.",
+  "width": 2640,
+  "height": 1210,
+  "changed_pixels_outside_label_regions": 0,
+  "changed_pixels_inside_label_regions": 98912,
+  "label_regions": [
+    {
+      "left": 2105,
+      "top": 194,
+      "width": 461,
+      "height": 40
+    },
+    {
+      "left": 214,
+      "top": 1132,
+      "width": 1630,
+      "height": 58
+    }
+  ],
+  "archived_original": "../../reference/loop-frequency-original.png"
+}

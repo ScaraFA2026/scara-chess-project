@@ -12,6 +12,7 @@ Use the first-person team voice, quantitative results and IEEE citations. Read t
 
 - Current editable DOCX and matching PDF.
 - [Live recall graph](Live_Recall.png), also embedded in the report.
+- [Corrected main-loop graph](source/assets/loop-frequency-corrected.png), embedded in section 3.2. The correction changes two labels only; all other pixels match the supplied original.
 - [Design document](reference/design_document_445_fa26.pdf), containing original requirements, budget and weekly plan.
 - [Proposal](reference/project_proposal_ece445_fa26.pdf).
 - [PCB schematics](reference/PCB_schematics.pdf) and [wiring guide](reference/PCB_wiring.txt).
@@ -39,7 +40,7 @@ The report’s weekly table adapts the design document’s original plan to this
 | Placement failures | Traced to lookup-table positions. The affected part was rehomed. Exact faulty entries and post-recovery tally are unavailable. |
 | Positioning | About 100 dial-gauge trials at the end-effector electromagnet. Largest reported return deviation within 3 mm. Photo embedded. Raw readings, probe directions, target coverage and uncertainty are unavailable. |
 | Z clearance | 10 mm reported. Piece heights, payload and path coverage for this measurement were not supplied. |
-| Timing | 500 main-loop trials using printed start/end timestamps. Maximum interval between completed updates remains unavailable. |
+| Timing | 500 main-loop trials using printed start/end timestamps. The supplied graph reports 475/500 (95%) at or below 50 Hz. The owner confirmed “simulated” was a label typo; corrected graph is now in section 3.2. The trace and markers are unchanged. The ≥50 Hz minimum is not established for every trial; maximum completed-update interval remains unavailable. |
 | Power | Oscilloscope measurements under load showed rails within ±1%. Test currents, load sweep and thermal results were not supplied. |
 | CAN | Zero observed message errors over one game. Frame count and game duration were not supplied. |
 | Inputs | Three missed detections in 100 combined button/rotary trials, giving 97% detection. Latency and rotary false counts were not separately measured. |
