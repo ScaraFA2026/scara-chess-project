@@ -1,4 +1,4 @@
-"""Render project block and Nucleo wiring diagrams as vector PDF assets."""
+"""Render final custom-PCB system, interfaces and wiring as vector PDF assets."""
 from pathlib import Path
 from reportlab.pdfgen import canvas
 from reportlab.lib.colors import HexColor
@@ -23,7 +23,7 @@ def build():
     c=canvas.Canvas(str(OUT/"system.pdf"),pagesize=(800,355))
     box(c,10,270,160,55,"D435 camera","Overhead board image")
     box(c,265,270,200,55,"Jetson Orin Nano","Vision, rules and planning")
-    box(c,570,270,200,55,"STM32G474","Homing and motion sequencing")
+    box(c,570,270,200,55,"STM32G474 PCB","Homing and motion sequencing")
     arrow(c,170,298,265,298);c.setFont("Helvetica",9);c.drawString(200,306,"USB")
     arrow(c,465,298,570,298);c.drawString(493,306,"CAN FD")
     blocks=[(10,130,160,60,"Two QDD100 drives","Planar joints and feedback"),
@@ -48,15 +48,15 @@ def build():
     c.setFillColor(INK);c.setFont("Helvetica",9)
     c.drawString(265,207,"Blue lines: control and feedback. Brown lines: power routing.")
     c.save()
-    c=canvas.Canvas(str(OUT/"nucleo_wiring.pdf"),pagesize=(720,460))
-    c.setFillColor(INK);c.setFont("Helvetica-Bold",16);c.drawString(30,430,"Final NUCLEO-G474RE interface wiring")
-    box(c,245,180,225,150,"STM32G474RET6 / Nucleo","Separate ST-LINK USB supply")
+    c=canvas.Canvas(str(OUT/"pcb_wiring.pdf"),pagesize=(720,460))
+    c.setFillColor(INK);c.setFont("Helvetica-Bold",16);c.drawString(30,430,"Final repaired custom-PCB interface wiring")
+    box(c,245,180,225,150,"STM32G474RBT6 / custom PCB","Replaced MCU; 3.3 V J101 / 5 V J102")
     items=[
-        (20,340,190,60,"MCP2562FD","PA12 TX / PA11 RX"),
+        (20,340,190,60,"On-board MCP2558FD","PA12 TX / PA11 RX"),
         (500,340,200,60,"Z TMC2240","PC0 STEP / PC1 DIR"),
         (20,205,190,60,"Wrist TMC2240","PA7 STEP / PB2 DIR"),
         (500,205,200,60,"MOSFET magnet module","PB12 active high"),
-        (20,70,190,60,"Home switches","PA4 J0 / PC3 J1 / PC2 Z"),
+        (20,70,190,60,"Home switches","PC5 J0 / PC2 J1 / PC3 Z"),
         (500,70,200,60,"OLED / user controls","SPI3 / buttons / rotary input")]
     for item in items:
         box(c,*item)
@@ -68,9 +68,23 @@ def build():
         "Z driver: PA6 EN, PC8 CS. Wrist driver: PB10 EN, PA15 CS.",
         "OLED selects: PC9, PA8, PA9. Shared PC11 reset and PA10 data/command.",
         "Turn button PB0. Rotary A/B PB6/PB7. Rotary pushbutton PB5.",
-        "24 V remains external to the Nucleo. Motor VM and MOSFET load power use external wiring.",
-        "MCP2562FD VDD=5 V, VIO=3.3 V, STBY=GND. Grounds share a reference.",
+        "24 V remains external to the custom PCB. Motor VM and MOSFET load power use external wiring.",
+        "MCP2558FD VDD=5 V, VIO=3.3 V. Grounds share a reference.",
         "MOSFET and TMC2240 modules are shown at their interface boundaries.",
     ]):c.drawString(30,58-j*8.8,line)
+    c.save()
+    c=canvas.Canvas(str(OUT/"interfaces.pdf"),pagesize=(780,252.5))
+    box(c,15,182,190,46,"STM32G474 CAN FD","TX and RX / 3.3 V logic")
+    box(c,295,182,190,46,"On-board MCP2558FD","VDD 5 V / VIO 3.3 V")
+    box(c,575,182,190,46,"CANH / CANL","Jetson adapter and QDD drives")
+    arrow(c,205,205,295,205);arrow(c,485,205,575,205)
+    box(c,15,86,190,46,"STM32 GPIO","STEP, DIR and chip select")
+    box(c,295,86,190,46,"Two TMC2240 drivers","Separate enables / shared SPI")
+    box(c,575,86,190,46,"Stepper windings","Z-axis and wrist motors")
+    arrow(c,205,109,295,109);arrow(c,485,109,575,109)
+    c.setFillColor(INK);c.setFont("Helvetica-Bold",11)
+    c.drawCentredString(390,48,"Magnet command GPIO -> MOSFET module -> electromagnet")
+    c.setFont("Helvetica",10)
+    c.drawCentredString(390,25,"Motor power stays external; grounds share a reference. Custom PCB used for the final demo.")
     c.save()
 if __name__=="__main__":build()

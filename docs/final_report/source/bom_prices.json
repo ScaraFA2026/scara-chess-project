@@ -18,11 +18,11 @@
       "basis": "vendor replacement estimate"
     },
     {
-      "description": "Controller",
+      "description": "Prototype dev board",
       "part_vendor": "NUCLEO-G474RE / DigiKey [20]",
       "quantity": 1,
       "unit_usd": "20.13",
-      "basis": "vendor estimate"
+      "basis": "vendor estimate, prototyping only; not used in final demo"
     },
     {
       "description": "Planar actuators",
@@ -46,11 +46,11 @@
       "basis": "vendor estimate"
     },
     {
-      "description": "CAN transceiver",
+      "description": "Prototype CAN",
       "part_vendor": "MCP2562FD-E/P / DigiKey [21]",
       "quantity": 1,
       "unit_usd": "1.38",
-      "basis": "vendor estimate"
+      "basis": "vendor estimate for prototyping MCP2562FD; final PCB uses MCP2558FD per schematics"
     },
     {
       "description": "USB CAN adapter",
@@ -123,11 +123,11 @@
       "basis": "retained design budget, development expense"
     },
     {
-      "description": "PCB MCU development",
+      "description": "PCB repair MCU",
       "part_vendor": "STM32G474RBT6 / DigiKey [19]",
       "quantity": 1,
       "unit_usd": "7.83",
-      "basis": "vendor estimate, development expense"
+      "basis": "vendor estimate for replacement STM32G474RBT6 used to repair the final-demo custom PCB"
     }
   ],
   "sources": [
@@ -171,5 +171,6 @@
       "title": "Maker Advisor, \u201cLM2577/LM2596 Step Down Buck Converter,\u201d Amazon six-pack price record, $10.99, updated July 14, 2026.",
       "url": "https://makeradvisor.com/tools/lm2577lm2596-step-down-buck-converter/"
     }
-  ]
+  ],
+  "controller_clarification": "Final demo used the custom PCB after its damaged STM32G474RBT6 was replaced. NUCLEO-G474RE and its MCP2562FD interface were used only for prototyping. The estimate retains prototype expenses."
 }

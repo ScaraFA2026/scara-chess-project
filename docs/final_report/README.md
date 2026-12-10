@@ -68,17 +68,17 @@ Keep the archived and separately reported live-camera evaluations identifiable. 
 
 ## Electrical architecture and implementation references
 
-The 24 V motor rail runs **outside the PCB**. External buck converters feed 3.3 V at J101 and 5 V at J102. Grounds are common and motor-current returns go to external distribution. The original controller uses STM32G474RBT6 and MCP2558FD. A NUCLEO-G474RE replacement with MCP2562FD was prepared after the custom MCU was damaged.
+The 24 V motor rail runs **outside the PCB**. External buck converters feed 3.3 V at J101 and 5 V at J102. Grounds are common and motor-current returns go to external distribution. The original controller uses STM32G474RBT6 and MCP2558FD. The damaged STM32G474RBT6 was **replaced**, repairing the custom PCB, which was used for the **final demonstration**. The NUCLEO-G474RE and external MCP2562FD were used **only for prototyping**, not the final demo. The BOM keeps these prototype expenses and labels the $7.83 STM32 entry as the PCB repair chip. The final PCB uses its on-board MCP2558FD.
 
 Useful existing repository files.
 
 - [PCB firmware README](../../mcu_src/chess_game_rbt6/README.md) and [motion implementation](../../mcu_src/chess_game_rbt6/Game/motion.c).
 - [Game implementation](../../mcu_src/chess_game_rbt6/Game/game.c) and [host checks](../../mcu_src/chess_game_rbt6/host/check.py).
-- [Nucleo firmware README](../../dev_board_src/README.md).
+- [Prototyping-only Nucleo firmware README](../../dev_board_src/README.md).
 - [Vision README](../../src/scara_chess_vision/README.md), including capture-review ZIP contents.
 - [Arm configuration](../../src/scara_chess_game/config/arm.yaml), including calibration and contact depths.
 
-PCB and Nucleo home-switch mappings differ. CAN uses 1 Mbit/s arbitration and 5 Mbit/s data. Planar drives are J0 at ID 2 and J1 at ID 1. Present game IDs are 0x350–0x353. Older branches have different protocols.
+Final PCB home-switch mapping is **J0 PC5, J1 PC2, Z PC3**, as recorded in `mcu_src/chess_game_rbt6/home_switches.h`. The Nucleo prototype used a different mapping. CAN uses 1 Mbit/s arbitration and 5 Mbit/s data. Planar drives are J0 at ID 2 and J1 at ID 1. Present game IDs are 0x350–0x353. Older branches have different protocols.
 
 ## Budget and remaining work
 

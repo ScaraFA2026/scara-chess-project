@@ -6,7 +6,7 @@
 
 Python authoring requires python-docx. Diagram generation requires ReportLab. Converting diagrams and original schematic sheets to PNG requires Poppler.
 
-1. Run `draw_diagrams.py` only when changing the system or Nucleo diagrams. Convert its PDFs to PNG with `pdftoppm` at 180 dpi.
+1. Run `draw_diagrams.py` only when changing the final custom-PCB system, interface or wiring diagrams. Convert its PDFs to PNG with `pdftoppm` at 180 dpi.
 2. The five schematic PNGs reproduce `reference/PCB_schematics.pdf` at 190 dpi.
 3. Run `build_report.py`. It writes `ECE445_Final_Report.docx` in this source directory’s parent.
 4. Refresh the contents in Word or LibreOffice and export to PDF. Check every page, including the landscape sheets.
