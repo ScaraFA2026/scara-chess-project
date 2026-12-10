@@ -1,0 +1,175 @@
+{
+  "checked_on": "2026-12-09",
+  "currency": "USD",
+  "basis": "Mixed historical team costs, retained design estimates, vendor listings and explicit allowances. Not audited spending. Tax, shipping and tariffs excluded.",
+  "items": [
+    {
+      "description": "Compute",
+      "part_vendor": "Jetson Orin Nano / Micro Center",
+      "quantity": 1,
+      "unit_usd": "230.00",
+      "basis": "team-reported historical purchase, summer 2026"
+    },
+    {
+      "description": "Camera",
+      "part_vendor": "RealSense D435 [25]",
+      "quantity": 1,
+      "unit_usd": "375.00",
+      "basis": "vendor replacement estimate"
+    },
+    {
+      "description": "Controller",
+      "part_vendor": "NUCLEO-G474RE / DigiKey [20]",
+      "quantity": 1,
+      "unit_usd": "20.13",
+      "basis": "vendor estimate"
+    },
+    {
+      "description": "Planar actuators",
+      "part_vendor": "QDD100 / mjbots",
+      "quantity": 2,
+      "unit_usd": "400.00",
+      "basis": "retained design budget"
+    },
+    {
+      "description": "Lift / wrist motors",
+      "part_vendor": "NEMA 14 / Amazon allowance",
+      "quantity": 2,
+      "unit_usd": "15.00",
+      "basis": "allowance, not a verified offer or installed-model identification"
+    },
+    {
+      "description": "Stepper modules",
+      "part_vendor": "TMC2240 / BTT [22]",
+      "quantity": 2,
+      "unit_usd": "12.95",
+      "basis": "vendor estimate"
+    },
+    {
+      "description": "CAN transceiver",
+      "part_vendor": "MCP2562FD-E/P / DigiKey [21]",
+      "quantity": 1,
+      "unit_usd": "1.38",
+      "basis": "vendor estimate"
+    },
+    {
+      "description": "USB CAN adapter",
+      "part_vendor": "fdcanusb / mjbots [23]",
+      "quantity": 1,
+      "unit_usd": "89.00",
+      "basis": "vendor list price, currently sold out"
+    },
+    {
+      "description": "Electromagnet",
+      "part_vendor": "AIRTAK / retained budget",
+      "quantity": 1,
+      "unit_usd": "12.99",
+      "basis": "retained design budget"
+    },
+    {
+      "description": "MOSFET module",
+      "part_vendor": "Adafruit 5648 [24]",
+      "quantity": 1,
+      "unit_usd": "3.95",
+      "basis": "vendor estimate"
+    },
+    {
+      "description": "Buck converter pack",
+      "part_vendor": "LM2596, 6-pack / Amazon [26]",
+      "quantity": 1,
+      "unit_usd": "10.99",
+      "basis": "published Amazon price record, two modules used"
+    },
+    {
+      "description": "Motor supply",
+      "part_vendor": "24 V laboratory supply, borrowed",
+      "quantity": 1,
+      "unit_usd": "0.00",
+      "basis": "zero project charge, retail replacement value excluded"
+    },
+    {
+      "description": "OLED modules",
+      "part_vendor": "SSD1362 / EastRising",
+      "quantity": 3,
+      "unit_usd": "20.25",
+      "basis": "retained design budget"
+    },
+    {
+      "description": "Rotary input",
+      "part_vendor": "Bourns / retained budget",
+      "quantity": 1,
+      "unit_usd": "2.69",
+      "basis": "retained design budget"
+    },
+    {
+      "description": "Buttons",
+      "part_vendor": "Original two-button set",
+      "quantity": 1,
+      "unit_usd": "6.69",
+      "basis": "retained design budget"
+    },
+    {
+      "description": "Other materials",
+      "part_vendor": "Team allowance, including wiring",
+      "quantity": 1,
+      "unit_usd": "50.00",
+      "basis": "team allowance, includes unitemized power accessories, switches and mechanical materials"
+    },
+    {
+      "description": "PCB development",
+      "part_vendor": "JLCPCB five-board lot",
+      "quantity": 1,
+      "unit_usd": "25.00",
+      "basis": "retained design budget, development expense"
+    },
+    {
+      "description": "PCB MCU development",
+      "part_vendor": "STM32G474RBT6 / DigiKey [19]",
+      "quantity": 1,
+      "unit_usd": "7.83",
+      "basis": "vendor estimate, development expense"
+    }
+  ],
+  "sources": [
+    {
+      "reference": 19,
+      "title": "DigiKey, \u201cSTM32G474RBT6,\u201d quantity-one USD listing, $7.83.",
+      "url": "https://www.digikey.com/es/products/detail/stmicroelectronics/STM32G474RBT6/10326727"
+    },
+    {
+      "reference": 20,
+      "title": "DigiKey, \u201cNUCLEO-G474RE,\u201d quantity-one listing, $20.13.",
+      "url": "https://www.digikey.com/en/products/detail/stmicroelectronics/NUCLEO-G474RE/10231585"
+    },
+    {
+      "reference": 21,
+      "title": "DigiKey, \u201cMCP2562FD-E/P,\u201d quantity-one listing, $1.38.",
+      "url": "https://www.digikey.com/en/products/detail/microchip-technology/MCP2562FD-E-P/4842807"
+    },
+    {
+      "reference": 22,
+      "title": "BIGTREETECH, \u201cTMC2240 V1.0,\u201d one-module sale price, $12.95.",
+      "url": "https://biqu.equipment/products/bigtreetech-tmc2240-v1-0"
+    },
+    {
+      "reference": 23,
+      "title": "mjbots, \u201cAccessories,\u201d fdcanusb listing, $89.00.",
+      "url": "https://mjbots.com/collections/accessories"
+    },
+    {
+      "reference": 24,
+      "title": "Adafruit Industries, \u201cMOSFET Driver,\u201d product 5648, quantity-one price, $3.95.",
+      "url": "https://www.adafruit.com/product/5648"
+    },
+    {
+      "reference": 25,
+      "title": "RealSense, \u201cRealSense Store,\u201d D435 camera listing, $375.00.",
+      "url": "https://store.realsenseai.com/"
+    },
+    {
+      "reference": 26,
+      "title": "Maker Advisor, \u201cLM2577/LM2596 Step Down Buck Converter,\u201d Amazon six-pack price record, $10.99, updated July 14, 2026.",
+      "url": "https://makeradvisor.com/tools/lm2577lm2596-step-down-buck-converter/"
+    }
+  ]
+}
