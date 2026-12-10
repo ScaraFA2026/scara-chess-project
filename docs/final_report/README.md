@@ -4,7 +4,7 @@ Prepared December 9, 2026 for the teammate continuing Team 8’s ECE 445 final r
 
 ## Start here
 
-Edit [ECE445_Final_Report.docx](ECE445_Final_Report.docx). The matching [PDF](ECE445_Final_Report.pdf) is the last checked export, dated December 9. It has **12 pages of main text** and **26 physical pages total**, including front matter, references and the complete A3 schematic appendix. The latest revision follows the supplied **20-page body limit**, excluding references and appendices. Keep that body limit and update the contents, captions and cross-references after editing.
+Edit [ECE445_Final_Report.docx](ECE445_Final_Report.docx). The matching [PDF](ECE445_Final_Report.pdf) is the last checked export, dated December 9. It has **10 pages of main text** and **20 physical pages total**, including front matter, references and the complete A3 schematic appendix, with two sheets per page. The owner additionally requested **20 pages total**, so the delivered PDF meets that stricter limit including the cover, contents, references and appendices. Preserve this total-page limit and update the contents, captions and cross-references after editing.
 
 Use the first-person team voice, quantitative results and IEEE citations. Read the [final report guidelines](reference/ECE_445_Final_Report_Guidelines.pdf) before final export. Grading references are the [technical rubric](https://courses.grainger.illinois.edu/ece445/documents/grading_rubrics/FR_evalsheet2.pdf) and [formatting checklist](https://courses.grainger.illinois.edu/ece445/documents/grading_rubrics/FR_evalsheet_english.pdf).
 
