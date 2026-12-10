@@ -1,0 +1,139 @@
+REVISION C.2 - WIRING AND PROGRAMMING GUIDE
+
+Numbers below are PCB connector pin numbers. Use the pad-1 mark and the
+selected connector drawing. A mating cable view reverses apparent left/right;
+never infer pin numbers from a front-facing photograph alone.
+CONNECTOR_MAP.csv covers every pin of all 25 cable connectors.
+CONNECTOR_PARTS.csv lists PCB headers and separate mating housings/contacts.
+Candidate MPNs are selected parts, not confirmation of items already owned.
+
+EXTERNAL DISTRIBUTION AND INPUTS
+24 V positive feeds both QDDs, both TMC VM inputs and both external buck
+inputs. Use a coil supply that matches the actual coil rating and is within
+the Adafruit driver rating. With a 24 V-rated coil, the 24 V bus also feeds
+module V+ and coil positive. Each load has a dedicated power-negative return.
+3.3 V buck positive -> J101.1; its output negative -> J101.2.
+5 V buck positive -> J102.1; its output negative -> J102.2.
+Never put 24 V on either controller input. Set/measure converters before use.
+All negatives share common ground. The 3.3 V and 5 V positives stay separate.
+
+SWD AND UART
+J1: 1=3.3 V target reference, 2=SWDIO, 3=GND, 4=SWCLK, 5=GND,
+    6=SWO, 7=NC/key position, 8=NC, 9=GND, 10=NRST.
+It is the Cortex 2x5, 1.27 mm electrical pinout. The current footprint is an
+unshrouded header; omit pin 7 if the selected cable has a blocked key cavity.
+Power the target at J101 and connect probe ground. Pin 1 is VTref, not an
+instruction to connect a second regulated supply. Use connect-under-reset
+if needed; SW1 resets the MCU. Preserve PA13/PA14 for SWD.
+
+J2: pin 1 MCU TX -> 3.3 V USB-UART RX; pin 2 MCU RX <- adapter TX;
+    pin 3 GND. Do not connect a 5 V TX output or an RS-232 voltage interface.
+A bare MCU does not provide the Nucleo's ST-LINK USB virtual COM port.
+
+TMC2240 CONTROL HARNESSES
+J301 = J2 lift; J304 = end effector. Both use a custom keyed 2x5, 2.54 mm
+control pinout. They are not direct BTT sockets or SWD connectors.
+
+PCB pin   Function       BTT TMC2240 V1.0 destination
+1         GND            J2.8 logic ground
+2         +3.3 V VIO     J2.7
+3         STEP           J1.7
+4         DIR            J1.8
+5         EN (low=on)    J1.1
+6         CS             J1.4
+7         SPI3 SCK       J1.3
+8         SPI3 MOSI      J1.2
+9         SPI3 MISO      J1.5
+10        GND            Same logic-ground point as PCB pin 1
+
+Join both ground conductors at the module. BTT J1/J2 here are module header
+names, not robot axes. Module J1.6 CLK stays unused (onboard pull-down).
+External 24 V -> module J2.1 VM; dedicated power return -> module J2.2.
+Module J2.3=B1, J2.4=B2, J2.5=A2, J2.6=A1 go directly to the motor.
+Local VM bulk is external, close to each module. NEMA 14 identifies frame
+size, not phase current; set driver current from the actual motor rating.
+
+For UNMODIFIED BTT modules: VM must be established before VIO is applied;
+VIO must fall/discharge before VM is removed. Keep EN high while configuring.
+Do not unplug a VM branch with logic still powered. EN alone does not protect
+the module's SLEEPN bias. Common-source power does not prove shutdown timing.
+Resolve this contract or the external-module remedy in REVIEW.txt. For logic-
+only programming, leave both TMC control harnesses disconnected with power off.
+Reconfigure drivers after any VM loss/reset before enabling outputs.
+
+CAN
+J201/J202: 1=CANH, 2=CANL, 3=signal GND. QDD power stays external.
+Use CANH/CANL as a twisted pair along one bus with short stubs.
+Close JP201 only if this PCB is at a physical bus end. There should be two
+120-ohm end terminators total; check the USB-CAN adapter's setting too.
+Do not confuse the two CAN connectors with a motor power connection.
+
+MAGNET
+J801.1 GND -> Adafruit 5648 JP3.1; J801.2 command -> JP3.3 In.
+Matched coil supply positive -> module V+ and coil positive. Coil negative
+-> module Out. Use 24 V only with a 24 V-rated coil.
+External bus negative -> a separate module ground contact, e.g. JP1.3/X4.1.
+The PCB ground lead must not be the only coil return. JP3.2 V+ and JP3.4 Out
+never connect to this PCB. The module already has a flyback diode/pull-down.
+Keep the shared external bus below the Adafruit module's 30 V ceiling with
+margin for clamp tolerance and transients. Validate magnet duty separately.
+
+OLED MODULES
+J401/J402/J403 correspond to screens 1/2/3. Each has this 16-pin electrical map:
+1=3.3 V VDD; 2/3=GND; 4=shared RESET; 5=individual CS; 6=shared D/C;
+7/8=GND; 9=SCLK; 10=SDIN; 11/12/13/14/15/16=GND.
+These are actual module contact functions, not dummy blank contacts.
+Only the CS differs among displays. There is no OLED MISO connection.
+Configure every ER-OLEDM3.12-1W for 4-wire SPI: R5/R8 fitted, R3/R9 open.
+Supplier default may be parallel mode. Verify module numbering and actual
+remote mating header geometry before making the harnesses. The PCB side is
+now a Harwin M20-9991645 1x16 male header on 2.54 mm pitch. It is a cable
+header, not a claim that the display mounts directly onto this PCB. Use a
+matching female cable connector; check contact 1 at both ends.
+
+AS5048A ENCODERS
+J501 = J0; J502 = J1. These are custom PCB harness maps:
+PCB 1 -> module GND; 2 -> A2/MISO; 3 -> A1/MOSI; 4 -> SCL/SCK;
+PCB 5 -> SDA/CSn; PCB 6 unused; PCB 7 -> module contact marked 3.3V;
+PCB 8 -> module contact marked 5V.
+BOTH module supply contacts receive the same PCB 3.3 V in this operating mode.
+Do not feed the 5 V rail to either contact. The adapter manual's connector
+table and schematic number the header oppositely: wire by silk functions,
+then verify continuity while unpowered. Do not assume a straight numbered cable.
+The adapters already contain their supply capacitors.
+
+HALL SENSORS
+J601 = J0_HALL -> PA4/pin 18. J602 = J1_HALL -> PC3/pin 11.
+J603 = J2_HALL -> PC2/pin 10. J604 = EF_HALL -> PC5/pin 23.
+The PCB carries JST B3B-XH-A 3-pin connectors; the sensors stay by the motors.
+For all four: pin 1=+5 V, pin 2=GND, pin 3=sensor open-collector OUT.
+Carrier 10k pulls OUT to 3.3 V. Match actual A3144-family sensor leads by
+function/marking; do not assume all similarly shaped sensors share pinning.
+Do not connect a push-pull 5 V sensor output directly to these inputs.
+
+SWITCHES AND ROTARY
+J605/J606/J607: 1=GND, 2=BUTTON1/BUTTON2/ROCKER_SWITCH respectively.
+Use dry contacts; a closed switch pulls its input low. PB11 is a software
+input, not a physical motor-power disconnect.
+J608 rotary: 1=encoder common, 2=A/PB6, 3=B/PB7, 4=switch/PB5,
+5=switch common. Pins 1/5 are GND. Keep MCU internal pull-ups enabled.
+
+NEOPIXEL HARNESS
+J701: 1=5 V logic data from AHCT buffer, 2=signal GND. Run them together.
+AT THE STRIP: data wire -> R703 330 ohms -> first pixel DIN, not DOUT.
+R703 is an external harness part; there is no PCB resistor in that path.
+J702/J703: 1=+5 V, 2=power GND; use the same input source for injection.
+AT THE STRIP POWER ENTRY: fit C703 1000 uF / 10 V, positive to +5 V and
+negative to GND. C703 is external; C701 remains beside the PCB buffer.
+Keep data ground beside the signal and use suitably sized power wiring.
+Do not power the buffer while the strip is independently unpowered. Make
+connections with power off; ground connects before supply/data.
+
+FIRMWARE COMMISSIONING, UPDATED 2 NOVEMBER 2026
+
+For the Integrated worktree use the pcb-g474rb profile (PCB-Debug or PCB-Release).
+It targets the 128 KiB part, the fitted 8 MHz HSE oscillator in bypass mode
+and inactive CS, stepper and magnet outputs at startup. J2/PC2 and EF/PC5
+already have handlers. Add the restored J0/PA4 and J1/PC3 inputs, verify
+all four independently, and check the MCU boot/reset option bytes on hardware.
+See FINAL_REVIEW/FIRMWARE_NOTES.txt for the exact reviewed source revision.
